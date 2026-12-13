@@ -2503,10 +2503,6 @@ bool Engine::routeArchiveWheel(QPointF point, QPointF pixel, QPoint angle, Qt::S
             m_archiveWheelTrack = music.archiveTrackIndex();
             m_archiveWheelColumn = music.archiveColumnPosition();
         }
-        if (phase == Qt::ScrollEnd) {
-            m_archiveWheelEnd = -1;
-            m_archiveWheelDistance = 0;
-        }
     } else {
         const double offset = m_archiveWheelDistance / ArchiveTrackDragPitch;
         const auto preview = music.archiveTrackHasMore()
@@ -3840,6 +3836,22 @@ int Engine::selfTest() {
         held = held && music.archiveTrackIndex() == track && music.current["id"] == song["id"] &&
                music.player.current["id"] == nextSong["id"] && !m_archiveSwipePlayback &&
                !m_archiveSwipeTimer.isActive() && scene.mode() == "archive";
+        // 孤星模式：触控接管取消指针序列、以及亚像素纵向拖动，仍应实时滚动列表。
+        app->hud.trackListMode = true;
+        step(2.16);
+        host.preferenceChanged("archive-wheel-action", "preview");
+        pointer("pointerdown", 1200., 500.);
+        pointer("pointercancel", 0., 0.);
+        for (int step = 0; step < 30; ++step) {
+            wheelInput(1200., 500., -0.4, 0.);
+        }
+        wheelInput(1200., 500., -42., 0.);
+        pointer("pointermove", 1200., 520.);
+        held = held && music.archiveTrackIndex() == track + 1;
+        wheelInput(1200., 500., ArchiveTrackDragPitch + 4., 0.);
+        held = held && music.archiveTrackIndex() == track;
+        app->hud.trackListMode = false;
+        cancelArchiveInput();
 #ifdef Q_OS_WIN
         host.preferenceChanged("archive-wheel-action", "preview");
         m_inputPending = false;

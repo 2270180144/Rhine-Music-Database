@@ -2202,7 +2202,9 @@ bool checkPlayerBar(Glyphs &glyphs) {
         const auto sleep = getHit(compactDrawing.hits, "player:sleep-timer");
         const double sleepCenter = sleep["x"].toDouble() + sleep["width"].toDouble() / 2.;
         if (!lyricsCenter || std::abs(*lyricsCenter - (row.right() - 435.)) > .01 ||
-            sleep.isEmpty() || std::abs(sleepCenter - (row.right() - 493.)) > .01) {
+            sleep.isEmpty() || std::abs(sleepCenter - (row.right() - 493.)) > .01 ||
+            std::abs(PlayerBar::sleepTimerAnchorOffset(true) - 548.) > .01 ||
+            std::abs(PlayerBar::sleepTimerAnchorOffset(false) - 493.) > .01) {
             qCritical() << "Player bar accessory icons did not compact when MV is disabled"
                         << "lyricsCenter:" << lyricsCenter.value_or(-1.) << "sleepCenter:" << sleepCenter;
             return false;
@@ -3167,7 +3169,53 @@ bool checkTitleMarquees(Host &host, Glyphs &glyphs, const QJsonObject &content) 
         return false;
     }
     hud.draw(frame, 1920, 1001.);
-    return hud.marqueeActive();
+    if (!hud.marqueeActive()) {
+        return false;
+    }
+    // 较窄宽屏（如 iPad 横屏）下，长标题裁剪/滚动区域右边界必须留出与右侧导航栏的间距。
+    for (const double stageWidth : {1440., 1280.}) {
+        hud.draw(frame, stageWidth, stageWidth == 1440. ? 10. : 1000.);
+        std::optional<double> navHitLeft;
+        for (const auto &value : hud.hits) {
+            const auto hit = value.toObject();
+            const auto action = hit["action"].toString();
+            if (action == "discover" || action == "search" || action == "saved" || action == "settings") {
+                const double left = hit["x"].toDouble();
+                navHitLeft = navHitLeft ? std::min(*navHitLeft, left) : left;
+            }
+        }
+        if (!navHitLeft) {
+            qCritical() << "Missing navigation hits at stageWidth" << stageWidth;
+            return false;
+        }
+        double clipRight = -1.;
+        for (const auto &value : hud.commands) {
+            const auto cmd = value.toArray();
+            if (cmd.size() >= 5 && cmd.at(0).toString() == "clip" &&
+                std::abs(cmd.at(1).toDouble() - 59.) < .01) {
+                clipRight = cmd.at(1).toDouble() + cmd.at(3).toDouble();
+                break;
+            }
+        }
+        if (clipRight >= 0. && clipRight >= *navHitLeft) {
+            qCritical() << "Archive brand marquee clip overlapped navigation at width" << stageWidth
+                        << "clipRight:" << clipRight << "navHitLeft:" << *navHitLeft;
+            return false;
+        }
+        for (const auto &value : hud.hits) {
+            const auto hit = value.toObject();
+            if (hit["action"].toString() == "music:directory-info" &&
+                std::abs(hit["x"].toDouble() - 59.) < .01) {
+                const double titleHitRight = hit["x"].toDouble() + hit["width"].toDouble();
+                if (titleHitRight >= *navHitLeft) {
+                    qCritical() << "Archive brand hit overlapped navigation at width" << stageWidth
+                                << "titleHitRight:" << titleHitRight << "navHitLeft:" << *navHitLeft;
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
 }
 
 /** 独立 Qt 在减少动效时也应在手势尚未释放的情况下跟随横拖切列。 */
