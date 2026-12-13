@@ -16,52 +16,53 @@ Rhine Music Database 提供插件化多来源检索、账号登录、播放、�
 
 [界面预览](#界面预览) · [快速开始](#快速开始) · [功能列表](#功能列表)· [图形后端与渲染能力](#图形后端与渲染能力) · [从源码构建](#从源码构建)
 
-![面板总览](Assets/previews/panel.png)
+![面板总览](Assets/previews/panel.webp)
 
 ## 界面预览
 
 <table>
   <tr>
-    <td width="50%"><img src="Assets/previews/detail.png" alt="歌曲详情" /></td>
-    <td width="50%"><img src="Assets/previews/lyrics.png" alt="同步歌词" /></td>
+    <td width="50%"><img src="Assets/previews/detail.webp" alt="歌曲详情" /></td>
+    <td width="50%"><img src="Assets/previews/lyrics.webp" alt="同步歌词" /></td>
   </tr>
   <tr>
     <td align="center"><strong>歌曲详情</strong></td>
     <td align="center"><strong>歌词页面</strong></td>
   </tr>
   <tr>
-    <td width="50%"><img src="Assets/previews/discover.png" alt="探索" /></td>
-    <td width="50%"><img src="Assets/previews/list.png" alt="歌手页与曲目列表" /></td>
+    <td width="50%"><img src="Assets/previews/discover.webp" alt="探索" /></td>
+    <td width="50%"><img src="Assets/previews/list.webp" alt="歌手页与曲目列表" /></td>
   </tr>
   <tr>
     <td align="center"><strong>探索</strong></td>
     <td align="center"><strong>歌手页与曲目列表</strong></td>
   </tr>
   <tr>
-    <td width="50%"><img src="Assets/previews/select.png" alt="选择界面" /></td>
-    <td width="50%"><img src="Assets/previews/settings.png" alt="面板设置" /></td>
+    <td width="50%"><img src="Assets/previews/select.webp" alt="选择界面" /></td>
+    <td width="50%"><img src="Assets/previews/settings.webp" alt="面板设置" /></td>
   </tr>
   <tr>
     <td align="center"><strong>歌单选择</strong></td>
     <td align="center"><strong>面板设置</strong></td>
   </tr>
   <tr>
-    <td width="50%"><img src="Assets/previews/panel_glass.png" alt="控制面板（透明主题）" /></td>
-    <td width="50%"><img src="Assets/previews/select_glass.png" alt="选择界面（透明主题）" /></td>
+    <td width="50%"><img src="Assets/previews/panel_glass.webp" alt="控制面板（透明主题）" /></td>
+    <td width="50%"><img src="Assets/previews/select_glass.webp" alt="选择界面（透明主题）" /></td>
   </tr>
   <tr>
     <td align="center"><strong>资料库（透明主题）</strong></td>
     <td align="center"><strong>歌单选择（透明主题）</strong></td>
   </tr>
   <tr>
-    <td width="50%"><img src="Assets/previews/detail_glass.png" alt="歌曲详情（透明主题）" /></td>
-    <td width="50%"><img src="Assets/previews/lyrics_glass.png" alt="歌词页面（透明主题）" /></td>
+    <td width="50%"><img src="Assets/previews/detail_glass.webp" alt="歌曲详情（透明主题）" /></td>
+    <td width="50%"><img src="Assets/previews/lyrics_glass.webp" alt="歌词页面（透明主题）" /></td>
   </tr>
   <tr>
     <td align="center"><strong>歌曲详情（透明主题）</strong></td>
     <td align="center"><strong>歌词页面（透明主题）</strong></td>
   </tr>
 </table>
+
 
 
 ## 快速开始
