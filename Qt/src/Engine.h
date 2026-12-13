@@ -615,9 +615,9 @@ class Engine : public QObject {
         std::optional<qint64> pressedAt;
         std::optional<qint64> lastTapAt;
     } m_searchShift;
+#endif
     QMetaObject::Connection m_playerScreenChanged;
     QMetaObject::Connection m_playerScreenGeometryChanged;
-#endif
 #ifdef Q_OS_DARWIN
     std::unique_ptr<AppleHudGlass> m_appleHudGlass;
     QRectF m_performancePanelBounds;
