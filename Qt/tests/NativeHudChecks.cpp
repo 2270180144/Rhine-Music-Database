@@ -9655,6 +9655,120 @@ bool checkArchiveHudAtlas() {
 }
 
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
+static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    for (bool portrait : {false, true}) {
+        for (QString theme : {"light", "dark", "glass"}) {
+            NativeHud hud(&host, &glyphs, &music, {});
+            hud.reduced = true;
+            hud.dark = theme != "light";
+            hud.themeMode = hud.dark ? "dark" : "light";
+            hud.glassBackend = NativeHud::GlassBackend::Frosted;
+            const QJsonObject frame{{"mode", "archive"}, {"glassCase", theme == "glass"}};
+            const double width = portrait ? 393. * 1080. / 852. : 1920.;
+            const auto draw = [&] { hud.draw(frame, width, 50., portrait ? 393. : 1920.); };
+            draw();
+            hud.openModal("settings");
+            draw();
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+            if (!hasAction(hud.hits, "settings:category:tuning") || hasAction(hud.hits, "expand:dsp-eq")) {
+                qCritical() << "Missing acoustic tuning category" << portrait << theme;
+                return false;
+            }
+            hud.action("settings:category:tuning");
+            draw();
+            if (!hasAction(hud.hits, "setting:dsp-eq:custom")) {
+                qCritical() << "Missing EQ presets" << portrait << theme;
+                return false;
+            }
+            // main 已把设置隔离到临时目录，离线 Host 默认忽略偏好读写。
+            QScopedValueRollback<bool> online(host.offline, false);
+            const auto oldEq = host.preference("dsp-eq");
+            const auto oldBass = host.preference("dsp-band-32");
+            const auto oldTreble = host.preference("dsp-band-16000");
+            const auto restore = qScopeGuard([&] {
+                host.setPreference("dsp-eq", oldEq);
+                host.setPreference("dsp-band-32", oldBass);
+                host.setPreference("dsp-band-16000", oldTreble);
+            });
+            hud.action("setting:dsp-eq:custom");
+            hud.action("setting:dsp-band-32:5");
+            hud.action("setting:dsp-band-16000:3");
+            const auto path = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+            const auto capture = [&](QString tab) {
+                if (path.isEmpty()) return;
+                QDir().mkpath(path);
+                QImage image(qRound(width * 2), 2160, QImage::Format_ARGB32_Premultiplied);
+                image.fill(QColor("#131c29"));
+                QPainter painter(&image);
+                painter.scale(2, 2);
+                glyphs.commands(painter, hud.commands, [&host](QString key) { return host.image(key); });
+                painter.end();
+                image.save(path + (portrait ? "/portrait-" : "/desktop-") + theme + "-" + tab + ".png");
+            };
+            draw();
+            capture("eq");
+            hud.settingsScroll = 10000;
+            draw();
+            if (!hasAction(hud.hits, "setting:dsp-band-16000:4") || !hasAction(hud.hits, "settings:tuning:fx")) {
+                qCritical() << "Last EQ band unreachable" << portrait << theme << hud.settingsScroll;
+                return false;
+            }
+            capture("bands");
+            hud.action("setting:dsp-band-16000:4");
+            if (host.preference("dsp-band-16000") != "4") {
+                return false;
+            }
+            for (const auto &tab : {"engine", "volume"}) {
+                hud.action(QStringLiteral("settings:tuning:") + tab);
+                draw();
+                if (!hasAction(hud.hits, "settings:tuning:eq") || hasAction(hud.hits, "setting:dsp-eq:custom")) {
+                    return false;
+                }
+            }
+
+            hud.action("settings:tuning:fx");
+            draw();
+            capture("fx");
+            if (!hasAction(hud.hits, "setting:dsp-space:wide") || hud.settingsScroll != 0.) {
+                qCritical() << "FX tab did not reset the viewport";
+                return false;
+            }
+            hud.setSettingsSearch("动态压缩");
+            draw();
+            hud.action("settings:found:0");
+            draw();
+            capture("dynamics");
+            if (!hasAction(hud.hits, "settings:toggle:dsp-compressor")) {
+                qCritical() << "Acoustic search did not reveal compressor" << portrait << theme;
+                return false;
+            }
+            const auto before = host.preference("dsp-compressor");
+            hud.key("Enter", false);
+            draw();
+            const bool toggled = host.preference("dsp-compressor") == (before == "on" ? "off" : "on");
+            host.setPreference("dsp-compressor", before);
+            if (!toggled) {
+                qCritical() << "Acoustic search lost keyboard focus" << portrait << theme;
+                return false;
+            }
+            if (portrait) {
+                constexpr double smallWidth = 375. * 1080. / 667.;
+                hud.draw(frame, smallWidth, 51., 375.);
+                const auto hit = getHit(hud.hits, "settings:toggle:dsp-compressor");
+                if (hit["height"].toDouble() * 375. / smallWidth < 43.99) {
+                    qCritical() << "Small screen tuning touch area too short";
+                    return false;
+                }
+            }
+#else
+            if (hasAction(hud.hits, "settings:category:tuning")) return false;
+#endif
+        }
+    }
+    return true;
+}
+
 static bool checkSettingsCategoryHighlight(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     MusicLibrary music(&host, content);
     NativeHud hud(&host, &glyphs, &music, {});
@@ -10461,6 +10575,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("desktop HUD routing", checkDesktopHudRouting(host, glyphs, root, content));
     ok &= record("desktop archive label atlas", checkArchiveHudAtlas());
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
+    ok &= record("acoustic tuning", checkAcousticTuning(host, glyphs, content));
     ok &= record("settings category highlight", checkSettingsCategoryHighlight(host, glyphs, content));
     ok &= record("settings floating dropdown", checkSettingsDropdown(host, glyphs, content));
     ok &= record("desktop settings fade", checkDesktopSettingsFade(host, glyphs, content));
@@ -11842,7 +11957,7 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--settings-category-highlight")) {
         Host host(root, true);
         const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
-        return checkSettingsCategoryHighlight(host, glyphs, content) ? 0 : 1;
+        return checkSettingsCategoryHighlight(host, glyphs, content) && checkAcousticTuning(host, glyphs, content) ? 0 : 1;
     }
 #endif
     if (application.arguments().contains("--legacy-music-search")) {

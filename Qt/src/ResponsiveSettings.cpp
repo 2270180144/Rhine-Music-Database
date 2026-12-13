@@ -1,4 +1,5 @@
 #include "ResponsiveHudLayout.h"
+#include "AcousticTuning.h"
 #include <algorithm>
 
 namespace {
@@ -107,7 +108,11 @@ void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::Se
     };
 
     const double split = Width * .41;
-    const double pairTop = top + AudioFaceHeight + 6.;
+    double pairTop = top + AudioFaceHeight + 6.;
+    if (std::any_of(categories.cbegin(), categories.cend(), [](const auto &item) { return item.id == "tuning"; })) {
+        draw("tuning", {Left, pairTop, Width, rowHeight});
+        pairTop += rowHeight;
+    }
     const double listTop = pairTop + CategoryPairHeight + IndexGap;
     draw("playback", {Left, top, Width, AudioFaceHeight}, true);
     const bool hasLyrics = std::any_of(categories.cbegin(), categories.cend(), [](const auto &category) {
@@ -284,7 +289,9 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
     const double categoryHeight = std::max(52., touchSize);
     const double resultHeight = std::max(54., touchSize);
     const double contentTop = settingsContentTop();
-    if (!source["dark"].toBool()) {
+    if (!page.tuningTab.isEmpty() && !c.glass() && !source["dark"].toBool()) {
+        c.muted = {.32, .35, .31, 1.};
+    } else if (page.tuningTab.isEmpty() && !source["dark"].toBool()) {
         c.paper = {239 / 255., 237 / 255., 233 / 255., 1};
         c.ink = {18 / 255., 19 / 255., 20 / 255., 1};
         c.muted = {82 / 255., 86 / 255., 84 / 255., 1};
@@ -310,7 +317,11 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
         c.hit(back, route, label);
         titleLeft = back.right() + 2.;
     }
-    c.terminalHeader(title, "03", "SETTINGS / 终端配置", titleLeft);
+    if (page.tuningTab.isEmpty()) {
+        c.terminalHeader(title, "03", "SETTINGS / 终端配置", titleLeft);
+    } else {
+        c.terminalHeader(title, "AU", "AUDIO / 音频链路", titleLeft);
+    }
 
     const QRectF search{Left, SearchTop, Width, std::max(SearchHeight, touchSize)};
     const bool canSubmit = page.searching && !page.matches.isEmpty();
@@ -328,7 +339,15 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
     const QRectF viewport{Left, contentTop, Width, viewportHeight};
     const QRectF visualViewport{Left, contentTop, Width, std::max(0., c.contentBottom - contentTop)};
     c.field("settingsScroll", {0., contentTop, 393., viewportHeight});
-    const double indexHeight = AudioFaceHeight + 6. + CategoryPairHeight + IndexGap + 3 * categoryHeight;
+    if (!page.tuningTab.isEmpty()) {
+        c.beginContent(contentTop);
+        m_settingsMaximum = AcousticTuning::paint(c, page.model, viewport, page.tuningTab, page.focus, page.target, touchSize);
+        c.endContent();
+        return;
+    }
+    const bool tuning = std::any_of(page.categories.cbegin(), page.categories.cend(),
+                                    [](const auto &item) { return item.id == "tuning"; });
+    const double indexHeight = AudioFaceHeight + 6. + CategoryPairHeight + IndexGap + (tuning ? 4 : 3) * categoryHeight;
     const double indexInset = std::clamp((viewportHeight - indexHeight) * .16, 0., 34.);
     QVector<SettingsSectionLayout> sections;
     double end = contentTop;

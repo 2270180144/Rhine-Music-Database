@@ -1,5 +1,7 @@
 #include <QScopedValueRollback>
 #include "NativeHud.h"
+#include "AcousticTuning.h"
+#include "ResponsiveHudCanvas.h"
 #include "AudioCacheCard.h"
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
@@ -58,6 +60,9 @@ struct SettingsCategory {
 
 const SettingsCategory SettingsCategories[]{
     {"playback", QStringLiteral("播放与音频"), "volume"},
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    {"tuning", QStringLiteral("声学调音"), "equalizer"},
+#endif
     {"lyrics", QStringLiteral("歌词"), "lyrics-lines"},
     {"interface", QStringLiteral("外观与操作"), "settings"},
     {"sources", QStringLiteral("音乐来源"), "queue-note"},
@@ -73,6 +78,9 @@ const SettingsCategory *findCategory(const QString &id) {
 
 QString settingsCategory(SettingsSchema::SectionId section, const QString &id = {}) {
     using SettingsSchema::SectionId;
+    if (id.startsWith("dsp-")) {
+        return "tuning";
+    }
     if (id == "desktop-lyrics" || id == "menu-bar-lyrics" || id == "lyrics-blur" ||
         id == "lyrics-font-scale" || id == "cantonese-spelling") {
         return "lyrics";
@@ -116,6 +124,9 @@ bool settingsMatch(const QString &text, const QStringList &terms) {
 
 // The title cycles the value, but focus belongs to the visible dropdown.
 QString settingsControlAction(const QString &action, bool selectedOption = false) {
+    if (action.startsWith("setting:dsp-")) {
+        return action;
+    }
     for (const auto &descriptor : SettingsSchema::descriptors()) {
         if ((descriptor.kind == SettingsSchema::SettingKind::Choice ||
              descriptor.kind == SettingsSchema::SettingKind::Switch) &&
@@ -131,7 +142,10 @@ QString settingsControlAction(const QString &action, bool selectedOption = false
 QString settingFocusAction(const SettingsCard::RowModel &row, bool compact = false) {
     using SettingsSchema::SettingKind;
     const auto &descriptor = *row.descriptor;
-    if (compact && descriptor.storage == SettingsSchema::StorageType::OnOff) {
+    if (descriptor.id.startsWith("dsp-") && descriptor.storage == SettingsSchema::StorageType::Enum) {
+        return descriptor.binding.actionPrefix + row.value.canonical;
+    }
+    if ((compact || descriptor.id.startsWith("dsp-")) && descriptor.storage == SettingsSchema::StorageType::OnOff) {
         return QStringLiteral("settings:toggle:") + descriptor.id;
     }
     switch (descriptor.kind) {
@@ -232,7 +246,7 @@ SettingsSchema::SettingsContext NativeHud::settingsContext() const {
 }
 
 void NativeHud::refreshSettingsLayout() {
-    if (modal != "settings" || compactSettingsOpen()) {
+    if (modal != "settings" || compactSettingsOpen() || m_settingsCategory == "tuning") {
         return;
     }
     const auto bounds = modalBounds(width);
@@ -500,6 +514,17 @@ void NativeHud::setSettingsSearch(const QString &text) {
 }
 
 bool NativeHud::categorizedSettingsAction(const QString &value) {
+    const auto tabPrefix = QStringLiteral("settings:tuning:");
+    if (value.startsWith(tabPrefix)) {
+        const auto tab = value.sliced(tabPrefix.size());
+        if (m_settingsCategory == "tuning" && AcousticTuning::validTab(tab)) {
+            m_tuningTab = tab;
+            m_settingsFocus = value;
+            stopSettingsFlick();
+            settingsScroll = 0.;
+        }
+        return true;
+    }
     if (value == "settings:search") {
         rememberSettingsPage();
         m_settingsFocus = value;
@@ -513,7 +538,7 @@ bool NativeHud::categorizedSettingsAction(const QString &value) {
         return categorizedSettingsAction("settings:found:0");
     }
     const auto togglePrefix = QStringLiteral("settings:toggle:");
-    if (compactSettingsOpen() && value.startsWith(togglePrefix)) {
+    if (value.startsWith(togglePrefix) && (compactSettingsOpen() || value.startsWith("settings:toggle:dsp-"))) {
         const auto id = value.sliced(togglePrefix.size());
         const auto *descriptor = SettingsSchema::find(id);
         const auto context = settingsContext();
@@ -559,6 +584,9 @@ bool NativeHud::categorizedSettingsAction(const QString &value) {
             const auto match = m_settingsMatches.at(index);
             categorizedSettingsAction("settings:category:" + match.category);
             if (modal == "settings") {
+                if (match.category == "tuning") {
+                    m_tuningTab = AcousticTuning::tabFor(match.settingId);
+                }
                 m_settingsTarget = match.settingId;
                 m_settingsTargetRenderer = match.renderer;
                 m_settingsTargetAction = match.action;
@@ -721,6 +749,9 @@ void NativeHud::prepareCompactSettings() {
         page.matches = m_settingsMatches;
     } else if (!page.showCategories) {
         const auto *category = findCategory(m_settingsCategory);
+        if (m_settingsCategory == "tuning") {
+            page.tuningTab = m_tuningTab;
+        }
         page.title = category ? category->name : QString();
         page.target = std::exchange(m_settingsTarget, {});
         page.targetRenderer = std::exchange(m_settingsTargetRenderer, {});
@@ -831,6 +862,23 @@ void NativeHud::desktopSettingsPanel(bool glass) {
         }
         restore();
         HudScroll::clipHits(hits, int(first), viewport);
+    } else if ((wide || !m_settingsShowCategories) && m_settingsCategory == "tuning") {
+        ResponsiveHudCanvas canvas(*m_glyphs, 1., 1080., dark, glass);
+        const auto maximum = AcousticTuning::paint(canvas, model, viewport, m_tuningTab, m_settingsFocus,
+                                                   std::exchange(m_settingsTarget, {}));
+        m_settingsTargetAction.clear();
+        m_settingsTargetRenderer.clear();
+        settingsScroll = model.scroll;
+        settingsContentBottom = SettingsViewportTop + viewport.height() + maximum;
+        canvas.finish();
+        for (const auto &command : std::as_const(canvas.commands)) {
+            commands.append(command);
+        }
+        for (const auto &entry : std::as_const(canvas.hits)) {
+            const auto item = entry.toObject();
+            hit(item["x"].toDouble(), item["y"].toDouble(), item["width"].toDouble(),
+                item["height"].toDouble(), item["action"].toString(), item["label"].toString());
+        }
     } else if (wide || !m_settingsShowCategories) {
         const auto layout = SettingsCard::layout(model);
         settingsContentBottom = SettingsViewportTop + layout.contentHeight;

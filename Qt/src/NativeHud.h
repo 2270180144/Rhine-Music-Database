@@ -808,6 +808,7 @@ class NativeHud : public QObject {
     void paintSettingsCards(const SettingsCard::Model &model, const SettingsCard::Layout &layout);
     QVector<ResponsiveHudContent::Item> settingsCustomContent(const QString &renderer, double width);
     void paintNarrowSettingsCustomSection(const QString &renderer, const QRectF &body);
+    QString m_tuningTab = "eq";
     QString m_settingsCategory = "playback";
     QString m_settingsSearch;
     QString m_settingsFocus;

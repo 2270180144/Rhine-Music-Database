@@ -203,6 +203,8 @@ set(RHINE_APP_SOURCES
     Qt/src/ResponsiveComments.cpp
     Qt/src/ResponsiveHudPages.cpp
     Qt/src/ResponsiveSettings.cpp
+    Qt/src/AcousticTuning.cpp
+    Qt/src/AcousticTuning.h
     Qt/src/ResponsiveHudContent.cpp
     Qt/src/ResponsiveHudContent.h
     Qt/src/ResponsiveHudLayout.cpp
