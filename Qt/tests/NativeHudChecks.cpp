@@ -10,6 +10,7 @@
 #include "render/ArchiveHudLabel.h"
 #include "NativeApplication.h"
 #include "NativeCards.h"
+#include "NativeScene.h"
 #ifdef Q_OS_MACOS
 #include "MacMenuBarSettings.h"
 #endif
@@ -1403,6 +1404,37 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
         return false;
     }
     return true;
+}
+
+/** 换源后未认证来源不得沿用上一个来源缓存下来的账号。 */
+bool checkAccountCacheScope(const QString &root, const QJsonObject &content) {
+    Host host(root, true);
+    auto &registry = ProviderRegistry::instance();
+    QJsonArray previous;
+    for (const auto &id : registry.ids()) {
+        const auto manifest = registry.manifest(id);
+        if (!manifest.isEmpty()) {
+            previous.append(QJsonObject{{"manifest", manifest}});
+        }
+    }
+    const auto restoreRegistry = qScopeGuard([&] { registry.load(root, previous); });
+    const QString first = "account-scope-a";
+    const QString second = "account-scope-b";
+    auto manifests = previous;
+    for (const auto &id : {first, second}) {
+        QJsonObject manifest{{"id", id}};
+        manifest["display"] = QJsonObject{{"name", id}};
+        manifest["capabilities"] = QJsonObject{};
+        manifests.append(QJsonObject{{"manifest", manifest}});
+    }
+    registry.load(root, manifests);
+    MusicLibrary music(&host, content);
+    music.provider = music.api.provider = first;
+    host.setPreference("account-id-" + first, "cached-user");
+    music.uid = "cached-user";
+    music.nickname = "缓存账号";
+    music.switchProvider(second);
+    return music.uid.isEmpty() && music.nickname == QStringLiteral("未登录") && music.provider == second;
 }
 
 bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
@@ -11869,6 +11901,16 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--personal-liked-collection")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkPersonalLikedCollection(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--archive-scene-rebuild-policy")) {
+        return !archiveSceneNeedsRebuild(true, true, false) && archiveSceneNeedsRebuild(false, true, false) &&
+                       archiveSceneNeedsRebuild(true, false, false) && archiveSceneNeedsRebuild(true, true, true)
+                   ? 0
+                   : 1;
+    }
+    if (application.arguments().contains("--account-cache-scope")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkAccountCacheScope(root, content) ? 0 : 1;
     }
     if (application.arguments().contains("--album-scroll-rail")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();

@@ -1245,6 +1245,14 @@ add_test(NAME qt_album_scroll_rail_regression COMMAND RhineNativeHudRegression
                                                        "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
                                                        --album-scroll-rail)
 set_tests_properties(qt_album_scroll_rail_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_archive_scene_rebuild_policy_regression COMMAND RhineNativeHudRegression
+                                                         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                         --archive-scene-rebuild-policy)
+set_tests_properties(qt_archive_scene_rebuild_policy_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_account_cache_scope_regression COMMAND RhineNativeHudRegression
+                                                    "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                    --account-cache-scope)
+set_tests_properties(qt_account_cache_scope_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 qt_add_executable(RhineUpdaterRegression Qt/tests/AppUpdaterChecks.cpp)
 target_link_libraries(RhineUpdaterRegression PRIVATE RhineCore)

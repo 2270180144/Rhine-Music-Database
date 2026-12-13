@@ -20,6 +20,9 @@
 
 class NativeViewer;
 
+/// 相同单元格与列布局下，只有内容版本变化才重建曲库场景。
+bool archiveSceneNeedsRebuild(bool sameCell, bool sameColumns, bool contentRevisionChanged);
+
 class NativeScene {
   public:
     explicit NativeScene(QString root);
@@ -68,7 +71,7 @@ class NativeScene {
     void energyIdle(bool value);
     void musicIdentity(QString key);
     void musicClear();
-    void setArchiveColumns(QJsonArray columns, int position, int track);
+    void setArchiveColumns(QJsonArray columns, int position, int track, bool contentRevisionChanged = false);
     bool trySelectArchiveCell(int position, int track);
     void setArchiveSlotSpines(QHash<int, QJsonObject> spines);
     void clearArchiveColumns();

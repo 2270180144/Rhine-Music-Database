@@ -103,10 +103,31 @@ void MusicLibrary::restoreCachedAccount() {
         return;
     }
     const auto authenticated = host->authenticated();
-    uid = authenticated ? host->preference("account-id-" + accountKey()) : QString();
-    nickname = authenticated ? identityNames.value(provider) : QStringLiteral("未登录");
-    if (authenticated && nickname.isEmpty()) {
-        nickname = QStringLiteral("正在恢复登录…");
+    if (authenticated) {
+        uid = host->preference("account-id-" + accountKey());
+        nickname = identityNames.value(provider);
+        if (nickname.isEmpty()) {
+            nickname = QStringLiteral("正在恢复登录…");
+        }
+        return;
+    }
+    // 未认证时只用同一来源缓存的账号兜底：插件重载后同一个 uid 仍可显示，
+    // 换源后新来源没有账号缓存，不能沿用上一个来源的 uid/nickname。
+    // 登录已失效时不从缓存恢复，否则重载会把刚清掉的 uid 补回来、顶着失效身份发个人列请求。
+    if (accountExpired) {
+        uid.clear();
+        nickname = QStringLiteral("登录已失效");
+        return;
+    }
+    const auto cachedUid = host->preference("account-id-" + accountKey());
+    if (cachedUid.isEmpty()) {
+        uid.clear();
+        nickname = QStringLiteral("未登录");
+        return;
+    }
+    if (uid != cachedUid) {
+        uid = cachedUid;
+        nickname = QStringLiteral("未登录");
     }
 }
 

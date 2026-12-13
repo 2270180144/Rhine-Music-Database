@@ -234,7 +234,7 @@ void MusicLibrary::reloadPluginState() {
     cancelPersonalRefresh();
     cancelLogin();
     ++m_generation;
-    ++m_accountGeneration;
+    ++m_sourceGeneration;
     ++m_selectionGeneration;
     ++m_directoryGeneration;
     ++m_wikiGeneration;
@@ -281,8 +281,23 @@ void MusicLibrary::reloadPluginState() {
     restoreCachedAccount();
     player.refreshQualityPreference();
     refreshAccountFeatures();
+    const auto active = m_archiveEntries.find(m_archiveKey);
+    if (archiveViewing() && active != m_archiveEntries.end()) {
+        active->needsRevalidation = true;
+        m_archiveRevalidationKey.clear();
+    }
+    // 重载前就为空的插件列不会再进补拉分支；放开一次请求名额，交给归档刷新补一轮。
+    // 名额只放一次：补拉发出后重新记入，失败的列不会每拍重试。
+    if (!isLocal() && !isSiren() && !uid.isEmpty()) {
+        for (const auto lane : {1, 2, 4}) {
+            if (lists[lane].isEmpty()) {
+                m_archiveRequestedLanes.remove(lane);
+            }
+        }
+    }
     status = QStringLiteral("插件已重新载入");
     changed();
+    scheduleArchiveRevalidation();
 }
 
 /** 清除可重建的缓存；历史、登录状态、账号设置和本地音乐库保持不变。 */
@@ -1278,8 +1293,11 @@ void MusicLibrary::refreshPersonalInPlace(int lane) {
     personalLoading = true;
     m_sourceErrors[lane].clear();
     const auto token = m_accountGeneration;
+    const auto source = m_sourceGeneration;
     const auto user = uid;
-    const auto alive = valid(token, &m_accountGeneration);
+    const auto alive = [account = valid(token, &m_accountGeneration), source, this] {
+        return account() && source == m_sourceGeneration;
+    };
     changed();
     if (lane == 1 &&
         ProviderRegistry::instance().descriptor(provider)["library"].toObject()["likedModel"].toString() ==
@@ -1530,7 +1548,10 @@ void MusicLibrary::completePersonal(int lane, QString error) {
 }
 
 void MusicLibrary::loadLikedIDs(int lane, quint64 token, QString user) {
-    const auto alive = valid(token, &m_accountGeneration);
+    const auto source = m_sourceGeneration;
+    const auto alive = [account = valid(token, &m_accountGeneration), source, this] {
+        return account() && source == m_sourceGeneration;
+    };
     const auto fetch = [this, lane, user, alive](QJsonArray ids) {
         const auto chunk = MusicData::slice(ids, likedCursor, 100);
         api.call(
@@ -1614,6 +1635,7 @@ void MusicLibrary::loadMoreSource(int lane) {
     personalLoading = true;
     m_sourceErrors[lane].clear();
     const auto token = m_accountGeneration;
+    const auto source = m_sourceGeneration;
     const auto user = uid;
     changed();
     if (lane == 1 &&
@@ -1685,7 +1707,9 @@ void MusicLibrary::loadMoreSource(int lane) {
                 changed();
             }
         },
-        valid(token, &m_accountGeneration));
+        [account = valid(token, &m_accountGeneration), source, this] {
+            return account() && source == m_sourceGeneration;
+        });
 }
 
 void MusicLibrary::loadTrackPage(int start) {
