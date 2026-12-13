@@ -1,5 +1,8 @@
 #include <QtGlobal>
 #include "FrameProfiler.h"
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+#include "AppleDspDetails.h"
+#endif
 #include "AppleTransitionPlan.h"
 #include "AudioOutputFormat.h"
 #include "DiagnosticsDirectory.h"
@@ -929,34 +932,16 @@ void FrameProfiler::formatMetrics(bool withDetails) {
             trackFormat += QStringLiteral(" · %1").arg(QString::fromLatin1(name).trimmed());
         }
         m_details = QStringLiteral("音频输出链路 · AVPlayer\n源音轨  %1\n进度 / 时长  %2 / %3 ms"
-                                    "\n前向缓冲  %4 ms · AVPlayer 错误码  %5")
-                         .arg(trackFormat)
-                         .arg(audio.value("positionMs").toLongLong())
-                         .arg(audio.value("durationMs").toLongLong())
-                         .arg(audio.value("nativeBufferedMs").toLongLong())
-                         .arg(audio.value("nativeErrorCode").toLongLong());
+                                   "\n前向缓冲  %4 ms · AVPlayer 错误码  %5")
+                        .arg(trackFormat)
+                        .arg(audio.value("positionMs").toLongLong())
+                        .arg(audio.value("durationMs").toLongLong())
+                        .arg(audio.value("nativeBufferedMs").toLongLong())
+                        .arg(audio.value("nativeErrorCode").toLongLong());
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-        if (audio.value("dspRequested").toBool()) {
-            const auto frames = audio.value("dspFrames").toLongLong();
-            const auto dspRate = audio.value("dspRateHz").toInt();
-            if (frames > 0 && dspRate > 0) {
-                m_details += QStringLiteral("\nFlick DSP  %1 Hz · 已处理 %2 帧").arg(dspRate).arg(frames);
-            } else {
-                m_details += QStringLiteral("\nFlick DSP  暂未处理音频");
-            }
-        }
+        m_details +=
+            appleDspDetails(audio, audio.value("outputSystemSampleFormat").toInt() == QAudioFormat::Float);
 #endif
-        if (audio.value("routeSampleRateHz").toDouble() > 0) {
-            m_details += QStringLiteral("\n系统路由  %1 Hz / %2 声道")
-                             .arg(audio.value("routeSampleRateHz").toInt())
-                             .arg(audio.value("routeChannels").toInt());
-        } else if (audio.value("outputSystemFormatStatus").toInt() == 1) {
-            m_details +=
-                QStringLiteral("\n系统流格式  %1")
-                    .arg(AudioOutputFormat::describe(audio.value("outputSystemSampleRateHz").toInt(),
-                                                     audio.value("outputSystemChannels").toInt(),
-                                                     audio.value("outputSystemSampleFormat").toInt()));
-        }
         if (audio.contains("routeSpatialAudioEnabled")) {
             m_details += audio.value("routeSpatialAudioEnabled").toBool()
                              ? QStringLiteral("\n系统路由空间音频  已启用")

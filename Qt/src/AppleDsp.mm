@@ -3,11 +3,13 @@
 #import <AVFoundation/AVFoundation.h>
 #import <MediaToolbox/MediaToolbox.h>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
+#include <cmath>
 
 namespace {
 struct Tap {
-    RhineDspConfig config;
     std::shared_ptr<AppleDspStats> stats;
     std::unique_ptr<RhineDsp, decltype(&rhine_dsp_destroy)> dsp{nullptr, rhine_dsp_destroy};
     uint32_t channels = 0;
@@ -47,9 +49,21 @@ void prepare(MTAudioProcessingTapRef tap, CMItemCount, const AudioStreamBasicDes
     }
     const auto rate = uint32_t(format->mSampleRate);
     state.channels = channels;
-    state.dsp.reset(rhine_dsp_create(&state.config, rate, channels));
+    auto &stats = *state.stats;
+    const auto &config = stats.config;
+    state.dsp.reset(rhine_dsp_create(&config, rate, channels));
     if (state.dsp) {
-        state.stats->rate = int(rate);
+        // 每次重新协商格式后，等待新格式的首批帧再报告生效。
+        stats.frames = 0;
+        stats.lastNs = 0;
+        stats.maxNs = 0;
+        stats.peak = 0;
+        stats.clipping = 0;
+        stats.channels = int(channels);
+        stats.bands = std::count_if(config.bands, config.bands + config.count, [rate](const auto &band) {
+            return band.db != 0 && band.hz < rate * 0.5f;
+        });
+        stats.rate = int(rate);
     }
 }
 
@@ -89,6 +103,7 @@ void process(MTAudioProcessingTapRef tap, CMItemCount requested, MTAudioProcessi
     if (!state.dsp) {
         return;
     }
+    const auto start = std::chrono::steady_clock::now();
     if ((flags | *outFlags) & kMTAudioProcessingTapFlag_StartOfStream) {
         rhine_dsp_reset(state.dsp.get());
     }
@@ -105,17 +120,35 @@ void process(MTAudioProcessingTapRef tap, CMItemCount requested, MTAudioProcessi
     } else {
         return;
     }
-    state.stats->frames.fetch_add(frames, std::memory_order_relaxed);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
+    // 只统计返回给 AVPlayer 的样本。每批只发布一次，不在逐样本循环中做原子操作。
+    float peak = 0;
+    uint64_t clipping = 0;
+    for (uint32_t i = 0; i < buffers->mNumberBuffers; ++i) {
+        const auto *samples = static_cast<const float *>(pcm[i].mData);
+        const auto count = size_t(frames) * pcm[i].mNumberChannels;
+        for (size_t j = 0; j < count; ++j) {
+            const auto level = std::abs(samples[j]);
+            peak = std::max(peak, level);
+            clipping += level >= 1.0f;
+        }
+    }
+    auto &stats = *state.stats;
+    constexpr auto relaxed = std::memory_order_relaxed;
+    stats.lastNs.store(ns, relaxed);
+    stats.maxNs.store(std::max<uint64_t>(ns, stats.maxNs.load(relaxed)), relaxed);
+    stats.peak.store(std::max(peak, stats.peak.load(relaxed)), relaxed);
+    stats.clipping.fetch_add(clipping, relaxed);
+    stats.frames.fetch_add(frames, std::memory_order_release);
 }
 }
 
-AVAudioMix *appleDspMix(AVAssetTrack *track, const RhineDspConfig &config,
-                        const std::shared_ptr<AppleDspStats> &stats) {
+AVAudioMix *appleDspMix(AVAssetTrack *track, const std::shared_ptr<AppleDspStats> &stats) {
     if (!track) {
         return nil;
     }
     auto state = std::make_unique<Tap>();
-    state->config = config;
     state->stats = stats;
     MTAudioProcessingTapCallbacks callbacks{
         kMTAudioProcessingTapCallbacksVersion_0, &state, initialize, finalize, prepare, unprepare, process};

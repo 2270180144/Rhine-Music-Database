@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <vector>
 
@@ -26,16 +27,26 @@ void checkFrequency(float hz) {
     config.bands[0] = {hz, -6, 1, 0};
     config.count = 1;
     auto dsp = create(config, 1);
+    // 用整周期步进正弦扫频，稳态能量与 Q=1 峰值滤波器的理论响应比较。
+    constexpr double radians = 6.283185307179586 / 48000;
+    const double center = hz * radians;
+    const double gain = std::pow(10.0, -6.0 / 20);
     std::vector<float> pcm(48000);
-    for (size_t i = 0; i < pcm.size(); ++i) {
-        pcm[i] = std::sin(6.283185307179586 * hz * i / 48000);
+    for (int tone : {20,   32,   48,   64,   96,   125,  180,  250,   360,   500,  720,
+                     1000, 1440, 2000, 2880, 4000, 5760, 8000, 11520, 16000, 20000}) {
+        const double w = tone * radians;
+        for (size_t i = 0; i < pcm.size(); ++i) {
+            pcm[i] = std::sin(w * i);
+        }
+        rhine_dsp_process(dsp.get(), pcm.data(), pcm.size());
+        double energy = 0;
+        for (size_t i = 24000; i < pcm.size(); ++i) {
+            energy += pcm[i] * pcm[i];
+        }
+        const double x = (std::cos(w) - std::cos(center)) / (0.5 * std::sin(center) * std::sin(w));
+        const double expected = 10 * std::log10((x * x + gain) / (x * x + 1 / gain));
+        check(std::abs(10 * std::log10(energy / 12000) - expected) < 0.1, "band sweep response");
     }
-    rhine_dsp_process(dsp.get(), pcm.data(), pcm.size());
-    double energy = 0;
-    for (size_t i = 24000; i < pcm.size(); ++i) {
-        energy += pcm[i] * pcm[i];
-    }
-    check(std::abs(10 * std::log10(energy / 12000) + 6) < 0.1, "band response");
 }
 }
 
@@ -46,12 +57,12 @@ int main() {
     config.count = 32;
     check(!rhine_dsp_create(&config, 48000, 2), "reject excessive bands");
     config.count = 0;
-    const std::vector<float> input{0.3f, -0.4f, 0.8f, -0.9f};
+    const std::vector<float> input{0.3f, -0.4f, 0.8f, -0.0f};
     auto pcm = input;
     auto *bypass = rhine_dsp_create(&config, 48000, 2);
     check(!bypass, "no processor when disabled");
     rhine_dsp_process(bypass, pcm.data(), 2);
-    check(pcm == input, "bypass");
+    check(std::memcmp(pcm.data(), input.data(), input.size() * sizeof(float)) == 0, "bit-exact bypass");
     for (float hz : {32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000}) {
         checkFrequency(hz);
     }
@@ -128,4 +139,11 @@ int main() {
         rhine_dsp_process(dsp.get(), pcm.data() + i * 2, 240);
     }
     check(pcm == reference, "seek reset and block boundaries");
+    config.compressor = 1;
+    config.limiter = 1;
+    dsp = create(config);
+    std::fill(pcm.begin(), pcm.end(), 0);
+    rhine_dsp_process(dsp.get(), pcm.data(), 48000);
+    check(std::all_of(pcm.begin(), pcm.end(), [](float x) { return std::isfinite(x) && x == 0; }),
+          "silent input with effects");
 }

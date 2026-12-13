@@ -1284,6 +1284,9 @@ QJsonObject AudioPlayer::diagnosticState() const {
         }
 #ifndef Q_OS_WIN
         values["outputBackend"] = 2;
+#ifdef Q_OS_MACOS
+        values["outputSystemIntegerBits"] = appleSystemFormat.integerBits;
+#endif
         values["outputSystemFormatStatus"] = appleSystemFormat.status;
         values["outputSystemSampleRateHz"] = appleSystemFormat.format.sampleRate();
         values["outputSystemChannels"] = appleSystemFormat.format.channelCount();

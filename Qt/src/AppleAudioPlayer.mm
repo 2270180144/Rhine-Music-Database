@@ -18,7 +18,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
-#include <optional>
 
 #if !__has_feature(objc_arc)
 #error "AppleAudioPlayer 的异步会话必须启用 Objective-C ARC"
@@ -94,7 +93,7 @@ void observeTrackFormat(AVAsset *asset, std::shared_ptr<AudioTrackFormat> format
 
 struct AppleAudioPlayer::Session {
     AVPlayerItem *item = nil;
-    std::optional<RhineDspConfig> pendingDsp;
+    bool pendingDsp = false;
     std::shared_ptr<AppleDspStats> dspStats;
     AVPlayer *player = nil;
     std::shared_ptr<const AppleTransitionAudio> transitionAudio;
@@ -165,8 +164,8 @@ AppleAudioPlayer::open(const QUrl &url, std::shared_ptr<const AppleTransitionAud
     AVAsset *asset = state.transitionAudio ? state.transitionAudio->asset() : source;
     state.item = [AVPlayerItem playerItemWithAsset:asset];
     if (dsp) {
-        state.dspStats = std::make_shared<AppleDspStats>();
-        state.pendingDsp = *dsp;
+        state.dspStats = std::make_shared<AppleDspStats>(*dsp);
+        state.pendingDsp = true;
     }
     state.isRemote = !url.isLocalFile();
     state.localEnd = localFlacEnd(url);
@@ -225,12 +224,11 @@ AppleAudioPlayer::Status AppleAudioPlayer::status() const {
     if (session->pendingDsp) {
         for (AVPlayerItemTrack *track in session->item.tracks) {
             if (track.enabled && [track.assetTrack.mediaType isEqualToString:AVMediaTypeAudio]) {
-                session->item.audioMix =
-                    appleDspMix(track.assetTrack, *session->pendingDsp, session->dspStats);
+                session->item.audioMix = appleDspMix(track.assetTrack, session->dspStats);
                 break;
             }
         }
-        session->pendingDsp.reset();
+        session->pendingDsp = false;
     }
     if (session->isRemote && !session->transitionAudio && !session->initialAnchorApplied) {
         if (!session->readyClock.isValid()) {
@@ -498,13 +496,18 @@ QJsonObject AppleAudioPlayer::diagnosticState() const {
     const auto playbackMs = milliseconds(time);
     const auto rampProgress = prepared ? prepared->rampProgress(playbackMs) : 0.0;
     const auto tempo = prepared ? prepared->tempo(playbackMs) : 1.0;
+    const auto *stats = session->dspStats.get();
+    const int rate = stats ? stats->rate.load() : 0;
+    const auto frames = stats ? stats->frames.load() : 0;
+    const bool active = rate > 0 && frames > 0;
     QJsonObject values{
         {"sourceSampleRateHz", format.sampleRateHz.load()},
         {"sourceChannels", format.channels.load()},
         {"sourceCodecFourCC", double(format.codec.load())},
-        {"dspRequested", bool(session->dspStats)},
-        {"dspRateHz", session->dspStats ? session->dspStats->rate.load() : 0},
-        {"dspFrames", session->dspStats ? double(session->dspStats->frames.load()) : 0.0},
+        {"dspRequested", bool(stats)},
+        {"dspRateHz", rate},
+        {"dspFrames", double(frames)},
+        {"dspBypass", !active},
         {"nativeBufferedMs", double(bufferedMs)},
         {"nativeErrorCode", double(error.code)},
         {"nativePlayingRate", double(session->player.rate)},
@@ -518,6 +521,22 @@ QJsonObject AppleAudioPlayer::diagnosticState() const {
         {"nativeRenderedTempo", tempo},
         {"nativeTempoPrepared", prepared != nullptr},
     };
+    if (active) {
+        const auto &config = stats->config;
+        const int channels = stats->channels.load();
+        values["dspChannels"] = channels;
+        values["dspBands"] = stats->bands.load();
+        values["dspPreampDb"] = config.preampDb;
+        values["dspCrossfeed"] = channels == 2 && config.crossfeed != 0;
+        values["dspWidth"] = channels == 2 && config.width != 1;
+        values["dspRoom"] = channels == 2 && config.roomMix > 0;
+        values["dspCompressor"] = config.compressor != 0;
+        values["dspLimiter"] = config.limiter != 0;
+        values["dspTimeUs"] = stats->lastNs.load() / 1000.0;
+        values["dspPeakUs"] = stats->maxNs.load() / 1000.0;
+        values["dspPeakAmplitude"] = stats->peak.load();
+        values["dspClipping"] = double(stats->clipping.load());
+    }
 #ifdef Q_OS_IOS
     AVAudioSession *audio = [AVAudioSession sharedInstance];
     AVAudioSessionPortDescription *port = audio.currentRoute.outputs.firstObject;

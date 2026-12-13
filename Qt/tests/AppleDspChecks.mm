@@ -1,5 +1,6 @@
 #include "../src/AppleAudioPlayer.h"
 #include "../src/AppleDsp.h"
+#include "../src/AppleDspDetails.h"
 #include "../src/AppleDspSettings.h"
 #include "../src/AppleTransitionAudio.h"
 #include "../src/AppleTransitionPlan.h"
@@ -65,7 +66,11 @@ template <typename Predicate> bool waitFor(Predicate done) {
 
 bool checkPlayback(const QUrl &url, const RhineDspConfig &config) {
     auto current = AppleAudioPlayer::open(url, {}, {}, &config);
-    auto incoming = AppleAudioPlayer::open(url, {}, {}, &config);
+    auto next = config;
+    next.bands[0] = {1000, 3, 1, 0};
+    next.count = 1;
+    next.crossfeed = next.compressor = next.limiter = 1;
+    auto incoming = AppleAudioPlayer::open(url, {}, {}, &next);
     if (!current || !incoming) {
         return false;
     }
@@ -78,8 +83,13 @@ bool checkPlayback(const QUrl &url, const RhineDspConfig &config) {
     current->setPaused(false);
     const auto processed = [](const AppleAudioPlayer &player) {
         const auto values = player.diagnosticState();
-        return player.position() > 250 && values["dspFrames"].toDouble() > 0 &&
-               values["dspRateHz"].toInt() > 0;
+        const auto details = appleDspDetails(values.toVariantMap(), false);
+        return !values["dspBypass"].toBool(true) && values["dspTimeUs"].toDouble() > 0 &&
+               values["dspPeakUs"].toDouble() >= values["dspTimeUs"].toDouble() &&
+               values["dspChannels"].toInt() == 2 && values["dspClipping"].toInt(-1) == 0 &&
+               details.contains("Preamp  -6 dB") && details.contains("Bypass  OFF") &&
+               details.contains("Stereo / Float32") && player.position() > 250 &&
+               values["dspFrames"].toDouble() > 0 && values["dspRateHz"].toInt() > 0;
     };
     if (!waitFor([&] { return processed(*current); })) {
         qWarning() << current->diagnosticState();
@@ -101,13 +111,29 @@ bool checkPlayback(const QUrl &url, const RhineDspConfig &config) {
         return false;
     }
     incoming->completeTransition();
-    return true;
+    const auto before = appleDspDetails(current->diagnosticState().toVariantMap(), false);
+    const auto after = appleDspDetails(incoming->diagnosticState().toVariantMap(), false);
+    return before.contains("Equalizer  OFF") && before.contains("Limiter  OFF") &&
+           after.contains("Equalizer  ON · 1 band") && after.contains("Crossfeed  ON") &&
+           after.contains("Compressor  ON") && after.contains("Limiter  ON");
 }
 }
 
 int main(int argc, char **argv) {
     QCoreApplication application(argc, argv);
     @autoreleasepool {
+        QVariantMap system{{"outputSystemFormatStatus", 1},
+                           {"outputSystemSampleRateHz", 48000},
+                           {"outputSystemChannels", 2},
+                           {"outputSystemIntegerBits", 24}};
+        if (!appleDspDetails(system, false).contains("Output  48000 Hz / 2 声道 / Int24")) {
+            return 1;
+        }
+        system.insert("routeSampleRateHz", 44100);
+        system.insert("routeChannels", 2);
+        if (!appleDspDetails(system, false).contains("Output  44100 Hz / 2 声道 / 位深未知")) {
+            return 1;
+        }
         QTemporaryDir directory;
         const auto path = directory.filePath("dsp.wav");
         if (!TransitionTestTrack::writePulseTrack(path, 120)) {
@@ -137,14 +163,30 @@ int main(int argc, char **argv) {
         if (!config || config->count || config->limiter) {
             return 1;
         }
-        const auto stats = std::make_shared<AppleDspStats>();
+        const auto stats = std::make_shared<AppleDspStats>(*config);
         const double baseline = readPeak(asset, track, nil);
-        const double processed = readPeak(asset, track, appleDspMix(track, *config, stats));
+        const double processed = readPeak(asset, track, appleDspMix(track, stats));
         qInfo() << "Tap" << baseline << processed << stats->frames.load();
         if (baseline <= 0 || std::abs(processed / baseline - 0.501187) > 0.001 || !stats->frames.load()) {
             return 1;
         }
+        if (std::abs(stats->peak.load() - processed) > 0.0001 || stats->clipping.load() ||
+            !stats->maxNs.load() || stats->maxNs.load() < stats->lastNs.load()) {
+            return 1;
+        }
+        RhineDspConfig loud;
+        loud.preampDb = 12;
+        const auto hot = std::make_shared<AppleDspStats>(loud);
+        readPeak(asset, track, appleDspMix(track, hot));
+        if (!hot->clipping.load() || hot->peak.load() < 1 || stats->clipping.load()) {
+            return 1;
+        }
         const auto url = QUrl::fromLocalFile(path);
+        auto bypass = AppleAudioPlayer::open(url);
+        if (!bypass ||
+            !appleDspDetails(bypass->diagnosticState().toVariantMap(), false).contains("Bypass  ON")) {
+            return 1;
+        }
         if (!checkPlayback(url, *config)) {
             return 1;
         }
