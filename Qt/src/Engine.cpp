@@ -1638,7 +1638,7 @@ void Engine::searchAccepted(QString text, int modifiers) {
     }
 }
 void Engine::wheelInput(double x, double y, double pixelDelta, double angleDelta) {
-    if (!routeArchiveWheel({x, y}, {0, qRound(pixelDelta)}, {0, qRound(angleDelta)}, Qt::NoScrollPhase)) {
+    if (!routeArchiveWheel({x, y}, {0., pixelDelta}, {0, qRound(angleDelta)}, Qt::NoScrollPhase)) {
         wheel(x, y, pixelDelta != 0 ? pixelDelta : angleDelta / 8, pixelDelta != 0);
     }
 }
@@ -2242,7 +2242,11 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
     if (type == "pointercancel" || type == "lostpointercapture") {
         const bool handled = m_archivePointerSequence;
         m_archiveDoubleClick.clear();
-        releaseArchiveGesture();
+        if (app->hud.trackListMode && !m_archivePress && !m_archiveOverview) {
+            m_archivePointerSequence = false;
+        } else {
+            releaseArchiveGesture();
+        }
         return handled;
     }
     if (!archiveInputAvailable(true)) {
@@ -2250,8 +2254,14 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
         return false;
     }
     const bool compact = compactLayout();
-    if ((!scene.hasArchiveTracks() && !(compact && m_archiveOverview)) || app->hud.trackListMode) {
+    if (!scene.hasArchiveTracks() && !(compact && m_archiveOverview)) {
         cancelArchiveInput();
+        return true;
+    }
+    if (app->hud.trackListMode) {
+        if (m_archivePress || m_archiveOverview) {
+            cancelArchiveInput();
+        }
         return true;
     }
     if (type == "pointerdown") {
@@ -2436,7 +2446,7 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
     return true;
 }
 
-bool Engine::routeArchiveWheel(QPointF point, QPoint pixel, QPoint angle, Qt::ScrollPhase phase) {
+bool Engine::routeArchiveWheel(QPointF point, QPointF pixel, QPoint angle, Qt::ScrollPhase phase) {
     const bool compact = compactLayout();
     if (m_archiveOverview && archiveInputAvailable(compact)) {
         return !compact || point.y() < app->hud.state()["archiveListY"].toDouble();
@@ -2481,7 +2491,23 @@ bool Engine::routeArchiveWheel(QPointF point, QPoint pixel, QPoint angle, Qt::Sc
         m_archiveWheelDistance -= delta;
     }
     m_archiveWheelEnd = phase == Qt::ScrollEnd ? now : now + 150;
-    if (!app->hud.trackListMode) {
+    if (app->hud.trackListMode) {
+        const int step = int(std::trunc(m_archiveWheelDistance / ArchiveTrackDragPitch));
+        if (step != 0) {
+            m_archiveWheelDistance -= step * ArchiveTrackDragPitch;
+            const int before = music.archiveTrackIndex();
+            app->hud.scrollArchiveTracks(step);
+            if (before != music.archiveTrackIndex()) {
+                scene.recordArchiveScroll(step, now);
+            }
+            m_archiveWheelTrack = music.archiveTrackIndex();
+            m_archiveWheelColumn = music.archiveColumnPosition();
+        }
+        if (phase == Qt::ScrollEnd) {
+            m_archiveWheelEnd = -1;
+            m_archiveWheelDistance = 0;
+        }
+    } else {
         const double offset = m_archiveWheelDistance / ArchiveTrackDragPitch;
         const auto preview = music.archiveTrackHasMore()
                                  ? std::min(offset, double(count - 1 - m_archiveWheelTrack))

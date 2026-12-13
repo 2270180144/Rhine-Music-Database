@@ -329,7 +329,7 @@ class Engine : public QObject {
     bool archiveInputHit(QPointF point) const;
     bool coalescingTrackDrag() const;
     bool routeArchivePointer(const QString &type, QPointF point);
-    bool routeArchiveWheel(QPointF point, QPoint pixel, QPoint angle, Qt::ScrollPhase phase);
+    bool routeArchiveWheel(QPointF point, QPointF pixel, QPoint angle, Qt::ScrollPhase phase);
     void advanceArchiveInput(qint64 now);
     void releaseArchiveGesture();
     void cancelArchiveInput();
