@@ -480,8 +480,7 @@ QRectF NativeHud::modalBounds(double width) const {
     if (modal == "sleep-timer") {
         constexpr double menuWidth = 356.;
         constexpr double menuHeight = 338.;
-        const double lyricsX = width - (PlatformFeatures::MusicVideo ? 490. : 470.);
-        const double anchorX = lyricsX - 58.;
+        const double anchorX = width - PlayerBar::sleepTimerAnchorOffset(PlatformFeatures::MusicVideo);
         const double left = std::clamp(anchorX - menuWidth / 2., 24., std::max(24., width - menuWidth - 24.));
         const double top = std::max(24., desktopPlayerTop() - 16. - menuHeight);
         return {left, top, menuWidth, menuHeight};

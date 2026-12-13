@@ -393,17 +393,25 @@ void paintControls(Painter &paint, const State &state, const QRectF &row, double
     const auto clearsTransport = [transportRight](double x, double halfWidth) {
         return x - halfWidth >= transportRight + 12.;
     };
-    const auto lyricsX = row.right() - (state.musicVideo ? 490 : 470);
-    const bool sleepFits = clearsTransport(lyricsX - 58, 26.);
+    double cursor = row.right() - 380.;
+    double mvX = 0.;
+    if (state.musicVideo) {
+        cursor -= 55.;
+        mvX = cursor;
+    }
+    cursor -= 55.;
+    const double lyricsX = cursor;
+    cursor -= 58.;
+    const double sleepX = cursor;
+    const bool sleepFits = clearsTransport(sleepX, 26.);
     const bool lyricsFits = clearsTransport(lyricsX, 24.);
-    const auto mvX = row.right() - 435;
     const bool mvFits = !state.musicVideo || clearsTransport(mvX, 24.);
     const auto movie = [&](double x, double y) {
         paint.centeredLabel("MV", {x, y}, 15, "regular");
         paint.hit({x - 24, y - 24, 48, 48}, "player:mv", "打开 MV 播放窗口");
     };
     if (sleepFits) {
-        sleepTimer(paint, state, lyricsX - 58, centerY);
+        sleepTimer(paint, state, sleepX, centerY);
     }
     if (lyricsFits) {
         lyrics(paint, state, lyricsX, centerY);
@@ -450,6 +458,11 @@ void paintControls(Painter &paint, const State &state, const QRectF &row, double
     paint.drawing.overflowCommands.swap(paint.drawing.commands);
     paint.drawing.commands.swap(barCommands);
 }
+}
+
+/** 右侧定时停止按钮中心距播放栏右边缘的水平偏移；缺少可选图标时自动向左补位后的位置。 */
+double sleepTimerAnchorOffset(bool musicVideo) {
+    return 380. + (musicVideo ? 55. : 0.) + 55. + 58.;
 }
 
 /** 共用歌曲信息、图标和命中坐标，外壳与进度条由各主题组合。 */

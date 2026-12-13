@@ -2180,6 +2180,34 @@ bool checkPlayerBar(Glyphs &glyphs) {
         qCritical() << "Progress marker must remain visible above and below the boundary";
         return false;
     }
+    // 缺少 MV 入口时，右侧附加图标应向左等距补位，避免留下空档。
+    {
+        auto compactIcons = state;
+        compactIcons.musicVideo = false;
+        const QRectF row(0, 984, 1920, PlayerBar::RowHeight);
+        const auto compactDrawing = PlayerBar::render(compactIcons, row, false, glyphs);
+        if (hasAction(compactDrawing.hits, "player:mv")) {
+            qCritical() << "MV hit must not appear when musicVideo is disabled";
+            return false;
+        }
+        std::optional<double> lyricsCenter;
+        for (const auto &value : compactDrawing.hits) {
+            const auto hit = value.toObject();
+            if (hit["action"].toString() == "player:lyrics" &&
+                std::abs(hit["width"].toDouble() - 48.) < .01 &&
+                std::abs(hit["height"].toDouble() - 48.) < .01) {
+                lyricsCenter = hit["x"].toDouble() + hit["width"].toDouble() / 2.;
+            }
+        }
+        const auto sleep = getHit(compactDrawing.hits, "player:sleep-timer");
+        const double sleepCenter = sleep["x"].toDouble() + sleep["width"].toDouble() / 2.;
+        if (!lyricsCenter || std::abs(*lyricsCenter - (row.right() - 435.)) > .01 ||
+            sleep.isEmpty() || std::abs(sleepCenter - (row.right() - 493.)) > .01) {
+            qCritical() << "Player bar accessory icons did not compact when MV is disabled"
+                        << "lyricsCenter:" << lyricsCenter.value_or(-1.) << "sleepCenter:" << sleepCenter;
+            return false;
+        }
+    }
     state.hasTrack = false;
     state.canLike = false;
     state.seekable = false;
