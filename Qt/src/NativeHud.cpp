@@ -1521,7 +1521,8 @@ void NativeHud::archiveMask(double width) {
 void NativeHud::brand() {
     const auto name = m_music->libraryName();
     const auto top = 115.425 - 40 * (textScale() - 1);
-    const auto available = std::min(720.0, width * 0.45);
+    const double navLeft = m_music->isSiren() ? navigationLeft(width) + 210. : navigationLeft(width);
+    const auto available = std::max(0., std::min({720.0, width * 0.45, navLeft - 59. - 28.}));
     const auto measured = m_glyphs->width(name, 44, "bold");
     if (m_archiveAlbumTitle != name) {
         m_archiveAlbumTitle = name;
