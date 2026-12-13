@@ -26,13 +26,13 @@
 #include <QNetworkReply>
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
 #include "AppleAudioPlayer.h"
-#include "AppleDspSettings.h"
 #elif defined(Q_OS_WIN)
 #include "WindowsTransitionPlayer.h"
 #include <qt_windows.h>
 #include <audioclient.h>
 #endif
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#include "DspSettings.h"
 #include "AppleTransitionPlan.h"
 #include "AppleTransitionMedia.h"
 #include "AppleTransitionAudio.h"
@@ -940,6 +940,9 @@ bool AudioPlayer::load(QString input, bool offline, bool alternative, QString pr
     mediaProvider = provider;
 #ifdef Q_OS_WIN
     useApplePlayback = allowWindowsTransitions && automaticTransitionsEnabled();
+    if (!useApplePlayback) {
+        pcm.setDsp(DspSettings::read(AppStorage::settings()));
+    }
     windowsProvider = provider;
     windowsAlternative = alternative;
 #endif
@@ -1233,6 +1236,11 @@ QJsonObject AudioPlayer::diagnosticState() const {
     for (auto it = outputValues.begin(); it != outputValues.end(); ++it) {
         values[it.key()] = it.value();
     }
+#ifdef Q_OS_WIN
+    if (!pcmEnabled) {
+        values["outputBackend"] = 1;
+    }
+#endif
     const QJsonObject playback{
         {"sourceSerial", sourceSerial},
         {"sourceKind", sourceKind},
@@ -1669,7 +1677,7 @@ bool AudioPlayer::startApplePlayback(const QUrl &source, bool paused, CacheOptio
 #else
     const auto effectiveSource =
         startAppleCachedSession(source, cacheOptions, mediaProvider, false, cacheSession, cacheProxyToken);
-    const auto dsp = AppleDspSettings::read(AppStorage::settings());
+    const auto dsp = DspSettings::read(AppStorage::settings());
     applePlayer = NativeTransitionPlayer::open(effectiveSource, {},
                                                ProviderRegistry::instance().mediaUserAgent(mediaProvider),
                                                dsp ? &*dsp : nullptr);
@@ -1955,7 +1963,7 @@ void AudioPlayer::advanceAppleTransition() {
             const auto &file = transition.analysis->incomingFile;
             QUrl url = file ? QUrl::fromLocalFile(*file) : transition.source;
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-            const auto dsp = AppleDspSettings::read(AppStorage::settings());
+            const auto dsp = DspSettings::read(AppStorage::settings());
             if (dsp && transition.analysis->preparedAudio && !transition.rejectedPreparedAudio) {
                 transition.rejectedPreparedAudio = true;
                 resetAppleTransitionSchedule();

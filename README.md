@@ -193,7 +193,7 @@ npm run share
 
 **平台产物：**
 
-- **Windows x64：** Inno Setup 安装程序（`.exe`），支持 D3D12 / FidelityFX FSR3。
+- **Windows x64：** Inno Setup 安装程序（`.exe`），支持 D3D12 / FidelityFX FSR3。WASAPI 音频处理依赖稳定版 Rust（rustup），构建前运行 `rustup target add x86_64-pc-windows-msvc`。
 - **macOS：** 使用 Xcode 工具链构建与打包。Apple 音频处理依赖稳定版 Rust（rustup），macOS 需要宿主目标，iOS 真机运行 `rustup target add aarch64-apple-ios`，Apple Silicon 模拟器运行 `rustup target add aarch64-apple-ios-sim`。
 - **Linux x86_64：** AppImage，默认采用 DwarFS 压缩；另支持 NixOS 原生构建（`nix-build`）。
 - **iOS / iPadOS：** `npm run build:ios`，生成待签名的 IPA。

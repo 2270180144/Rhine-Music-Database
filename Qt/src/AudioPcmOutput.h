@@ -2,6 +2,11 @@
 #include "AudioOutputFormat.h"
 #include "AudioResampler.h"
 #include "WindowsAudioOutput.h"
+#ifdef Q_OS_WIN
+#include "../audio-dsp/RhineDsp.h"
+#include <optional>
+class WindowsDsp;
+#endif
 #include <QAudioSink>
 #include <QElapsedTimer>
 #include <QJsonObject>
@@ -23,6 +28,11 @@ class AudioPcmOutput {
     void setVolume(float volume);
     qint64 position() const;
     QJsonObject snapshot() const;
+#ifdef Q_OS_WIN
+    void setDsp(const std::optional<RhineDspConfig> &config) {
+        dspConfig = config;
+    }
+#endif
     void setExclusive(bool enabled) {
         exclusive = enabled;
     }
@@ -56,6 +66,8 @@ class AudioPcmOutput {
     std::unique_ptr<AudioResampler> resampler;
     std::unique_ptr<QAudioSink> sink;
 #ifdef Q_OS_WIN
+    std::optional<RhineDspConfig> dspConfig;
+    std::unique_ptr<WindowsDsp> dsp;
     std::unique_ptr<WindowsAudioOutput> native;
     int wasapiError = 0;
     quint64 nativeSubmittedFrames = 0;

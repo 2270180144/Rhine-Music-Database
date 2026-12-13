@@ -1,4 +1,7 @@
 #include "AudioPcmOutput.h"
+#ifdef Q_OS_WIN
+#include "WindowsDsp.h"
+#endif
 #include <algorithm>
 
 namespace {
@@ -35,6 +38,7 @@ void AudioPcmOutput::reset(const QAudioDevice &next, AudioOutputFormat::Policy n
     }
     sink.reset();
 #ifdef Q_OS_WIN
+    dsp.reset();
     native.reset();
     wasapiError = 0;
     nativeSubmittedFrames = 0;
@@ -60,6 +64,7 @@ void AudioPcmOutput::reset(const QAudioDevice &next, AudioOutputFormat::Policy n
 
 bool AudioPcmOutput::open(const QAudioFormat &source) {
     input = source;
+    auto resamplerInput = source;
     const auto supported = [this](const QAudioFormat &format) {
 #ifdef Q_OS_WIN
         // WASAPI resolves the live system mix and probes exclusive formats itself.
@@ -87,9 +92,17 @@ bool AudioPcmOutput::open(const QAudioFormat &source) {
         return false;
     }
     submitted = native->format();
+    if (dspConfig) {
+        dsp = std::make_unique<WindowsDsp>(*dspConfig);
+        if (!dsp->prepare(source)) {
+            fail(2);
+            return false;
+        }
+        resamplerInput = dsp->format();
+    }
 #endif
     resampler = std::make_unique<AudioResampler>();
-    if (!resampler->configure(source, submitted)) {
+    if (!resampler->configure(resamplerInput, submitted)) {
         fail(2);
         return false;
     }
@@ -166,6 +179,12 @@ bool AudioPcmOutput::push(const QAudioBuffer &buffer) {
         fail(4);
         return false;
     }
+#ifdef Q_OS_WIN
+    if (dsp && !dsp->process(accepted)) {
+        fail(2);
+        return false;
+    }
+#endif
     QByteArray converted;
     QElapsedTimer clock;
     clock.start();
@@ -419,7 +438,7 @@ QJsonObject AudioPcmOutput::snapshot() const {
     }
 #endif
     const auto bytes = pending.size() - offset + buffered;
-    return {
+    QJsonObject values{
         {"outputPolicy", int(policy)},
         {"outputClientFormatStatus", open ? 1 : 0},
         {"outputSampleRateHz", open ? submitted.sampleRate() : 0},
@@ -461,4 +480,9 @@ QJsonObject AudioPcmOutput::snapshot() const {
         {"outputBackend", 1}
 #endif
     };
+#ifdef Q_OS_WIN
+    appendDspStats(values, open && dsp ? &dsp->stats : nullptr);
+    values["dspRequested"] = dspConfig.has_value();
+#endif
+    return values;
 }

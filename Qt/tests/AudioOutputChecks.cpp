@@ -2,6 +2,10 @@
 #include "AudioOutputFormat.h"
 #include "AudioResampler.h"
 #include "AudioPlayer.h"
+#ifdef Q_OS_WIN
+#include "WindowsDsp.h"
+#include "DspDetails.h"
+#endif
 #include "PlaybackDiagnostics.h"
 #include <QCoreApplication>
 #include <QDataStream>
@@ -167,6 +171,66 @@ bool signalChecks() {
                 "Float-to-Int16 quantization owns TPDF dither at the final conversion");
     return ok;
 }
+#ifdef Q_OS_WIN
+// 无声卡的 CI 也必须经过生产转换器，检查整型 PCM、浮点直通和格式重建。
+bool windowsDspChecks() {
+    RhineDspConfig config;
+    config.preampDb = -6;
+    WindowsDsp dsp(config);
+    QVariantMap output{{"outputClientFormatStatus", 1}, {"outputSampleRateHz", 48000},
+                       {"outputChannels", 2},           {"outputSampleFormat", int(QAudioFormat::Float)},
+                       {"outputValidBits", 32},         {"outputContainerBits", 32}};
+    if (!check(wasapiSubmission(output) == "48000 Hz / Float32 / 2 声道", "WASAPI floating-point format")) {
+        return false;
+    }
+    output["outputSampleFormat"] = int(QAudioFormat::Int32);
+    output["outputValidBits"] = 24;
+    for (const int rate : {44100, 48000, 96000, 192000}) {
+        for (auto type :
+             {QAudioFormat::UInt8, QAudioFormat::Int16, QAudioFormat::Int32, QAudioFormat::Float}) {
+            const auto source = format(rate, type);
+            QAudioBuffer buffer(1024, source, 12345);
+            for (int i = 0; i < buffer.sampleCount(); ++i) {
+                const int sign = i % 2 ? -1 : 1;
+                if (type == QAudioFormat::UInt8) {
+                    buffer.data<quint8>()[i] = 128 + sign * 64;
+                } else if (type == QAudioFormat::Int16) {
+                    buffer.data<qint16>()[i] = sign * 16384;
+                } else if (type == QAudioFormat::Int32) {
+                    buffer.data<qint32>()[i] = sign * 1073741824;
+                } else {
+                    buffer.data<float>()[i] = sign * 0.5f;
+                }
+            }
+            if (!check(dsp.prepare(source) && dsp.process(buffer) && buffer.format() == format(rate) &&
+                           buffer.frameCount() == 1024 && buffer.startTime() == 12345 &&
+                           std::abs(buffer.constData<float>()[0] - 0.2505936f) < 0.00001f &&
+                           std::abs(buffer.constData<float>()[2047] + 0.2505936f) < 0.00001f,
+                       "Windows DSP applies one gain stage before output conversion")) {
+                return false;
+            }
+            QJsonObject snapshot;
+            appendDspStats(snapshot, &dsp.stats);
+            const auto panel = dspDetails(snapshot.toVariantMap(), false, wasapiSubmission(output));
+            if (!check(snapshot["dspRateHz"].toInt() == rate && snapshot["dspFrames"].toInt() == 1024 &&
+                           std::abs(snapshot["dspPeakAmplitude"].toDouble() - 0.2505936) < 0.00001 &&
+                           panel.contains("Bypass  OFF") &&
+                           panel.contains("Output  48000 Hz / PCM 24 位有效 / 32 位容器 / 2 声道"),
+                       "Windows DSP statistics follow the new format")) {
+                return false;
+            }
+        }
+    }
+    auto surround = format(48000);
+    surround.setChannelConfig(QAudioFormat::ChannelConfigSurround5Dot1);
+    const QByteArray bytes(surround.bytesForFrames(64), 'x');
+    QAudioBuffer original(bytes, surround);
+    return check(dsp.prepare(surround) && dsp.process(original) && !dsp.stats.rate.load() &&
+                     original.format() == surround &&
+                     !std::memcmp(bytes.constData(), original.constData<char>(), bytes.size()),
+                 "Unsupported channel layouts bypass without changing samples");
+}
+#endif
 QString fixture(const QString &directory) {
     const auto path = directory + "/signal.wav";
     QFile file(path);
@@ -385,6 +449,11 @@ class AudioPlayerRegression {
                         measured["outputSampleRateHz"].toInt() > 0,
                     "Panel snapshot contains opened client format facts");
 #ifdef Q_OS_WIN
+        const bool requested = AppStorage::settings().value("panel/dsp-gain").toInt() == -6;
+        ok &= check(measured["dspBypass"].toBool() == !requested &&
+                        (!requested || (measured["dspFrames"].toInt() > 0 &&
+                                       std::abs(measured["dspPeakAmplitude"].toDouble() - 0.1253) < 0.002)),
+                    "WASAPI production path reports the processed fixture or bypass");
         const bool exclusive = AppStorage::settings().value("panel/audio-exclusive") == "on";
         const auto validBits = measured["outputValidBits"].toInt();
         const auto containerBits = measured["outputContainerBits"].toInt();
@@ -392,6 +461,9 @@ class AudioPlayerRegression {
                         measured["outputWasapiError"].toInt() == 0 && validBits > 0 &&
                         validBits <= containerBits,
                     "Windows reports the mode and PCM bit depth of the opened endpoint");
+        if (requested) {
+            AppStorage::settings().setValue("panel/dsp-gain", -3);
+        }
 #endif
         audio.control("pause");
         const auto paused = audio.pcm.position();
@@ -419,6 +491,13 @@ class AudioPlayerRegression {
         ok &= check(waitFor([&] { return audio.pcm.position() >= 1900 || audio.pcm.failed(); }) &&
                         !audio.pcm.failed(),
                     "Seek and policy reopen produce PCM at the new position");
+#ifdef Q_OS_WIN
+        if (requested) {
+            ok &= check(audio.diagnosticState()["dspPreampDb"].toInt() == -6,
+                        "Device recovery and seek preserve the loaded track's DSP configuration");
+            AppStorage::settings().setValue("panel/dsp-gain", -6);
+        }
+#endif
         ok &= check(waitFor([&] { return audio.ended == 1 || !audio.error.isEmpty(); }) &&
                         audio.error.isEmpty() && audio.pcm.complete() && audio.pcm.position() >= 2980,
                     "Exactly one EOF follows device drain, including the resampler tail");
@@ -463,6 +542,11 @@ int main(int argc, char **argv) {
         return 1;
     }
 #endif
+#ifdef Q_OS_WIN
+    if (!windowsDspChecks()) {
+        return 1;
+    }
+#endif
     bool ok = policyChecks();
     ok &= signalChecks();
     const auto path = fixture(directory.path());
@@ -472,6 +556,8 @@ int main(int argc, char **argv) {
     ok &= AudioPlayerRegression::spatialStreaming(path);
 #endif
 #ifdef Q_OS_WIN
+    AppStorage::settings().setValue("panel/dsp-gain", -6);
+    ok &= AudioPlayerRegression::production(fixture(directory.path()));
     AppStorage::settings().setValue("panel/audio-exclusive", "on");
     ok &= AudioPlayerRegression::production(fixture(directory.path()));
 #endif

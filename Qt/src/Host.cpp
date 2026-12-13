@@ -1,7 +1,7 @@
 #include "fg/FgConfig.h"
 #include "Host.h"
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-#include "AppleDspSettings.h"
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#include "DspSettings.h"
 #endif
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
@@ -2372,7 +2372,7 @@ const QStringList &preferenceKeys() {
         "text-scale",
         "archive-mask-strength",
         "debug-mode",
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
         "dsp-eq",
         "dsp-gain",
         "dsp-crossfeed",
@@ -2642,10 +2642,10 @@ QByteArray Host::cacheScopeIdentity(const QString &service) const {
 }
 
 bool Host::isPreferenceKey(const QString &key) {
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     if (key.startsWith("dsp-band-")) {
-        return std::any_of(AppleDspSettings::frequencies.begin(), AppleDspSettings::frequencies.end(),
-                           [&](int hz) { return AppleDspSettings::bandKey(hz) == key; });
+        return std::any_of(DspSettings::frequencies.begin(), DspSettings::frequencies.end(),
+                           [&](int hz) { return DspSettings::bandKey(hz) == key; });
     }
 #endif
     if (preferenceKeys().contains(key)) {

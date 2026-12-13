@@ -88,7 +88,7 @@ QJsonObject PlaybackDiagnostics::numericFields(const QJsonObject &values) {
                             "sourceSampleRateHz",
                             "sourceChannels",
                             "sourceCodecFourCC",
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
                             "outputSystemIntegerBits",
                             "dspRequested",
                             "dspRateHz",
@@ -260,7 +260,7 @@ QJsonObject PlaybackDiagnostics::report() const {
              {"mediaNetworkError", "QNetworkReply::NetworkError"},
              {"sampleFormat", "QAudioFormat::SampleFormat; decoded PCM container, not source valid bits"},
              {"outputPolicy", "0=system-adaptive,1=source-preferred"},
-             {"outputBackend", "1=application PCM queue to QAudioSink,2=Apple AVPlayer,"
+             {"outputBackend", "1=Qt output (QAudioSink or Windows QAudioOutput fallback),2=Apple AVPlayer,"
                                "3=event-driven WASAPI; fixed/head-tracked mode not observed; "
                                "DAC format not inferred"},
              {"outputShareMode", "WASAPI session: 0=not open,1=shared,2=exclusive"},

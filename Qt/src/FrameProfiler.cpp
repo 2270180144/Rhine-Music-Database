@@ -1,7 +1,7 @@
 #include <QtGlobal>
 #include "FrameProfiler.h"
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-#include "AppleDspDetails.h"
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#include "DspDetails.h"
 #endif
 #include "AppleTransitionPlan.h"
 #include "AudioOutputFormat.h"
@@ -940,7 +940,7 @@ void FrameProfiler::formatMetrics(bool withDetails) {
                         .arg(audio.value("nativeErrorCode").toLongLong());
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
         m_details +=
-            appleDspDetails(audio, audio.value("outputSystemSampleFormat").toInt() == QAudioFormat::Float);
+            dspDetails(audio, audio.value("outputSystemSampleFormat").toInt() == QAudioFormat::Float);
 #endif
         if (audio.contains("routeSpatialAudioEnabled")) {
             m_details += audio.value("routeSpatialAudioEnabled").toBool()
@@ -971,6 +971,11 @@ void FrameProfiler::formatMetrics(bool withDetails) {
         const bool wasapi = outputBackend == 3;
         QString outputPath =
             outputBackend == 1 ? QStringLiteral("QAudioSink / 系统音频路径") : QStringLiteral("未获取");
+#ifdef Q_OS_WIN
+        if (outputBackend == 1) {
+            outputPath = QStringLiteral("QAudioOutput · 系统音频路径");
+        }
+#endif
         if (wasapi) {
             switch (audio.value("outputShareMode").toInt()) {
             case 1:
@@ -986,19 +991,11 @@ void FrameProfiler::formatMetrics(bool withDetails) {
             }
         }
         QString submittedFormat = audioFormat("outputSampleRateHz", "outputChannels", "outputSampleFormat");
-        const int validBits = audio.value("outputValidBits").toInt();
-        const int containerBits = audio.value("outputContainerBits").toInt();
-        if (wasapi && outputKnown && validBits > 0 && containerBits >= validBits &&
-            audio.value("outputSampleFormat").toInt() != QAudioFormat::Float) {
-            const auto bits =
-                validBits == containerBits
-                    ? QStringLiteral("PCM %1 位").arg(validBits)
-                    : QStringLiteral("PCM %1 位有效 / %2 位容器").arg(validBits).arg(containerBits);
-            submittedFormat = QStringLiteral("%1 Hz / %2 / %3 声道")
-                                  .arg(audio.value("outputSampleRateHz").toInt())
-                                  .arg(bits)
-                                  .arg(audio.value("outputChannels").toInt());
+#ifdef Q_OS_WIN
+        if (wasapi) {
+            submittedFormat = wasapiSubmission(audio);
         }
+#endif
         QStringList conversions;
         if (audio.value("outputSampleRateConverted").toBool()) {
             conversions << QStringLiteral("采样率");
@@ -1046,6 +1043,12 @@ void FrameProfiler::formatMetrics(bool withDetails) {
                 .arg(audio.value("outputUnderruns").toInt())
                 .arg(audio.value("outputError").toInt())
                 .arg(audio.value("outputRebuilds").toInt());
+#ifdef Q_OS_WIN
+        if (wasapi || audio.value("dspRequested").toBool()) {
+            m_details +=
+                dspDetails(audio, false, wasapi ? submittedFormat + QStringLiteral(" · WASAPI") : outputPath);
+        }
+#endif
         const auto wasapiError = quint32(audio.value("outputWasapiError").toInt());
         if (wasapiError != 0) {
             m_details += QStringLiteral("\nWASAPI 错误  0x%1").arg(wasapiError, 8, 16, QLatin1Char('0'));

@@ -1,7 +1,7 @@
 #include "../src/AppleAudioPlayer.h"
 #include "../src/AppleDsp.h"
-#include "../src/AppleDspDetails.h"
-#include "../src/AppleDspSettings.h"
+#include "../src/DspDetails.h"
+#include "../src/DspSettings.h"
 #include "../src/AppleTransitionAudio.h"
 #include "../src/AppleTransitionPlan.h"
 #include "TransitionTestTrack.h"
@@ -83,7 +83,7 @@ bool checkPlayback(const QUrl &url, const RhineDspConfig &config) {
     current->setPaused(false);
     const auto processed = [](const AppleAudioPlayer &player) {
         const auto values = player.diagnosticState();
-        const auto details = appleDspDetails(values.toVariantMap(), false);
+        const auto details = dspDetails(values.toVariantMap(), false);
         return !values["dspBypass"].toBool(true) && values["dspTimeUs"].toDouble() > 0 &&
                values["dspPeakUs"].toDouble() >= values["dspTimeUs"].toDouble() &&
                values["dspChannels"].toInt() == 2 && values["dspClipping"].toInt(-1) == 0 &&
@@ -111,8 +111,8 @@ bool checkPlayback(const QUrl &url, const RhineDspConfig &config) {
         return false;
     }
     incoming->completeTransition();
-    const auto before = appleDspDetails(current->diagnosticState().toVariantMap(), false);
-    const auto after = appleDspDetails(incoming->diagnosticState().toVariantMap(), false);
+    const auto before = dspDetails(current->diagnosticState().toVariantMap(), false);
+    const auto after = dspDetails(incoming->diagnosticState().toVariantMap(), false);
     return before.contains("Equalizer  OFF") && before.contains("Limiter  OFF") &&
            after.contains("Equalizer  ON · 1 band") && after.contains("Crossfeed  ON") &&
            after.contains("Compressor  ON") && after.contains("Limiter  ON");
@@ -126,12 +126,12 @@ int main(int argc, char **argv) {
                            {"outputSystemSampleRateHz", 48000},
                            {"outputSystemChannels", 2},
                            {"outputSystemIntegerBits", 24}};
-        if (!appleDspDetails(system, false).contains("Output  48000 Hz / 2 声道 / Int24")) {
+        if (!dspDetails(system, false).contains("Output  48000 Hz / 2 声道 / Int24")) {
             return 1;
         }
         system.insert("routeSampleRateHz", 44100);
         system.insert("routeChannels", 2);
-        if (!appleDspDetails(system, false).contains("Output  44100 Hz / 2 声道 / 位深未知")) {
+        if (!dspDetails(system, false).contains("Output  44100 Hz / 2 声道 / 位深未知")) {
             return 1;
         }
         QTemporaryDir directory;
@@ -145,25 +145,25 @@ int main(int argc, char **argv) {
             return 1;
         }
         QSettings settings(directory.filePath("audio.ini"), QSettings::IniFormat);
-        if (AppleDspSettings::read(settings)) {
+        if (DspSettings::read(settings)) {
             return 1;
         }
         settings.setValue("panel/dsp-eq", "custom");
         settings.setValue("panel/dsp-band-32", 2);
         settings.setValue("panel/dsp-band-16000", -3);
         settings.setValue("panel/dsp-gain", 6);
-        const auto eq = AppleDspSettings::read(settings);
+        const auto eq = DspSettings::read(settings);
         if (!eq || eq->count != 2 || eq->bands[0].hz != 32 || eq->bands[0].db != 2 ||
             eq->bands[1].hz != 16000 || eq->bands[1].db != -3 || !eq->limiter) {
             return 1;
         }
         settings.setValue("panel/dsp-eq", "off");
         settings.setValue("panel/dsp-gain", -6);
-        const auto config = AppleDspSettings::read(settings);
+        const auto config = DspSettings::read(settings);
         if (!config || config->count || config->limiter) {
             return 1;
         }
-        const auto stats = std::make_shared<AppleDspStats>(*config);
+        const auto stats = std::make_shared<DspStats>(*config);
         const double baseline = readPeak(asset, track, nil);
         const double processed = readPeak(asset, track, appleDspMix(track, stats));
         qInfo() << "Tap" << baseline << processed << stats->frames.load();
@@ -176,7 +176,7 @@ int main(int argc, char **argv) {
         }
         RhineDspConfig loud;
         loud.preampDb = 12;
-        const auto hot = std::make_shared<AppleDspStats>(loud);
+        const auto hot = std::make_shared<DspStats>(loud);
         readPeak(asset, track, appleDspMix(track, hot));
         if (!hot->clipping.load() || hot->peak.load() < 1 || stats->clipping.load()) {
             return 1;
@@ -184,7 +184,7 @@ int main(int argc, char **argv) {
         const auto url = QUrl::fromLocalFile(path);
         auto bypass = AppleAudioPlayer::open(url);
         if (!bypass ||
-            !appleDspDetails(bypass->diagnosticState().toVariantMap(), false).contains("Bypass  ON")) {
+            !dspDetails(bypass->diagnosticState().toVariantMap(), false).contains("Bypass  ON")) {
             return 1;
         }
         if (!checkPlayback(url, *config)) {

@@ -211,7 +211,7 @@ Crashpad 使用 getsentry/crashpad 的 CMake 分支，锁定提交见 scripts/cr
 
 ### Flick
 
-Apple 音频 DSP 使用 https://github.com/moss-apps/Flick 提交
+Apple 和 Windows 音频 DSP 使用 https://github.com/moss-apps/Flick 提交
 c6cb115fcff04cad98e45165a8b9cb27aec9bb60 的 rust/src/audio 下的
 equalizer.rs、crossfeed.rs、fx.rs、dynamics.rs。代码保留在 vendor/flick，补充跳转时清空历史状态的接口。
 

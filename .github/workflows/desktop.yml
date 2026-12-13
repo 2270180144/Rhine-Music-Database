@@ -385,6 +385,9 @@ jobs:
         with:
           path: generated/dxc
           key: dxc-win-${{ steps.dxc.outputs.rev }}-${{ steps.dxc.outputs.tools }}-${{ steps.dxc.outputs.signature }}
+      - name: Prepare Windows DSP compiler
+        if: runner.os == 'Windows'
+        run: rustup target add x86_64-pc-windows-msvc
       - name: Prepare Apple DSP compiler
         if: runner.os == 'macOS'
         run: rustup target add aarch64-apple-darwin

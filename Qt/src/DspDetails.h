@@ -3,10 +3,33 @@
 #include <QVariantMap>
 #include <cmath>
 
-// F10 使用播放快照，不读取下一首才生效的设置。Output 是系统观测值，不能推断 DAC 位深。
-inline QString appleDspDetails(const QVariantMap &audio, bool floatOutput) {
+#ifdef Q_OS_WIN
+#include "AudioOutputFormat.h"
+
+// Qt 使用 Int32 表示部分 24 位格式，有效位数以打开的 WASAPI 客户端为准。
+inline QString wasapiSubmission(const QVariantMap &audio) {
+    const auto rate = audio.value("outputSampleRateHz").toInt();
+    const auto channels = audio.value("outputChannels").toInt();
+    const auto format = audio.value("outputSampleFormat").toInt();
+    const auto valid = audio.value("outputValidBits").toInt();
+    const auto container = audio.value("outputContainerBits").toInt();
+    if (audio.value("outputClientFormatStatus").toInt() != 1 || valid <= 0 || container < valid ||
+        format == QAudioFormat::Float) {
+        return AudioOutputFormat::describe(rate, channels, format);
+    }
+    const auto bits = valid == container
+                          ? QStringLiteral("PCM %1 位").arg(valid)
+                          : QStringLiteral("PCM %1 位有效 / %2 位容器").arg(valid).arg(container);
+    return QStringLiteral("%1 Hz / %2 / %3 声道").arg(rate).arg(bits).arg(channels);
+}
+#endif
+
+// F10 使用播放快照，不读取下一首才生效的设置。系统流或客户端格式都不能推断 DAC 位深。
+inline QString dspDetails(const QVariantMap &audio, bool floatOutput, const QString &outputLabel = {}) {
     QString output = QStringLiteral("未知");
-    if (audio.value("routeSampleRateHz").toInt() > 0) {
+    if (!outputLabel.isEmpty()) {
+        output = outputLabel;
+    } else if (audio.value("routeSampleRateHz").toInt() > 0) {
         output = QStringLiteral("%1 Hz / %2 声道 / 位深未知 · 系统路由")
                      .arg(audio.value("routeSampleRateHz").toInt())
                      .arg(audio.value("routeChannels").toInt());

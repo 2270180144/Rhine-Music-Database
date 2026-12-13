@@ -2,8 +2,8 @@
 #include "ArchiveKeyboard.h"
 #include "GraphicsBackend.h"
 #include "Host.h"
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-#include "AppleDspSettings.h"
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#include "DspSettings.h"
 #endif
 #include "MusicLibrary.h"
 #include "MusicPlayer.h"
@@ -788,7 +788,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultValue = Off,
              .choices = alternativeChoices(),
              .visible = alternativeVisible});
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
         int dspOrder = 160;
         const auto dspChoice = [&](const QString &key, const QString &title, const QString &zh,
                                    const QString &description, QVector<SettingChoice> choices = {}) {
@@ -842,10 +842,10 @@ const QVector<SettingDescriptor> &descriptors() {
                                               "调整中低频的温暖感。",   "调整人声的突出程度。",
                                               "调整人声咬字的清晰度。", "调整吉他拨弦的锐利感。",
                                               "调整齿音和镲片的亮度。", "调整高频的空气感。"};
-        static_assert(bandDescriptions.size() == AppleDspSettings::frequencies.size());
+        static_assert(bandDescriptions.size() == DspSettings::frequencies.size());
         for (size_t i = 0; i < bandDescriptions.size(); ++i) {
-            const int hz = AppleDspSettings::frequencies[i];
-            dspGain(AppleDspSettings::bandKey(hz), "EQ BAND", QString::number(hz) + " Hz",
+            const int hz = DspSettings::frequencies[i];
+            dspGain(DspSettings::bandKey(hz), "EQ BAND", QString::number(hz) + " Hz",
                     bandDescriptions[i], true);
         }
         dspGain("dsp-gain", "PREAMP", "前级增益（正增益自动限幅）", "整体调高或调低音量。", false);
