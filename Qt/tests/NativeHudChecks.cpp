@@ -2714,6 +2714,16 @@ bool checkPortraitLiquidGlass(Host &host, Glyphs &glyphs, const QJsonObject &con
         return false;
     }
 
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+    for (const QString route : {"tuning", "settings"}) {
+        nativeTabs["modal"] = route;
+        layout.arrange(commands, hits, nativeTabs, route, glyphs, &surfaces);
+        if (surfaces.size() != 1 || !surfaces.front().tabBar ||
+            surfaces.front().tabBar->selectedIndex != (route == "tuning" ? 3 : 4)) {
+            return false;
+        }
+    }
+#endif
     MusicLibrary music(&host, content);
     music.current = song(802);
     music.player.current = music.current;
@@ -9674,19 +9684,19 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
             const double width = portrait ? 393. * 1080. / 852. : 1920.;
             const auto draw = [&] { hud.draw(frame, width, 50., portrait ? 393. : 1920.); };
             draw();
+            const auto entry = getHit(hud.hits, "tuning");
+            const auto preferences = getHit(hud.hits, "settings");
             hud.openModal("settings");
             draw();
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-            if (!hasAction(hud.hits, "settings:category:tuning") || hasAction(hud.hits, "expand:dsp-eq") ||
+            if (hasAction(hud.hits, "settings:category:tuning") || hasAction(hud.hits, "expand:dsp-eq") ||
                 hasAction(hud.hits, "expand:audio-exclusive") ||
                 hasAction(hud.hits, "settings:toggle:audio-exclusive")) {
-                qCritical() << "Missing acoustic tuning category" << portrait << theme;
                 return false;
             }
-            hud.action("settings:category:tuning");
-            draw();
-            if (!hasAction(hud.hits, "setting:dsp-eq:custom")) {
-                qCritical() << "Missing EQ presets" << portrait << theme;
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+            if (entry.isEmpty() || preferences.isEmpty() ||
+                entry["x"].toDouble() >= preferences["x"].toDouble()) {
+                qCritical() << "Missing tuning HUD entry" << portrait << theme << entry << preferences;
                 return false;
             }
             // main 已把设置隔离到临时目录，离线 Host 默认忽略偏好读写。
@@ -9694,14 +9704,16 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
             auto settings = AppStorage::settings();
             QVariantMap saved;
             for (const auto &key : settings.allKeys()) {
-                if (key.startsWith("panel/dsp-") || key == "panel/audio-exclusive") {
+                if (key.startsWith("panel/dsp-") || key == "panel/audio-exclusive" ||
+                    key == "panel/tuning-mode") {
                     saved.insert(key, settings.value(key));
                     settings.remove(key);
                 }
             }
             const auto restore = qScopeGuard([&] {
                 for (const auto &key : settings.allKeys()) {
-                    if (key.startsWith("panel/dsp-") || key == "panel/audio-exclusive") {
+                    if (key.startsWith("panel/dsp-") || key == "panel/audio-exclusive" ||
+                        key == "panel/tuning-mode") {
                         settings.remove(key);
                     }
                 }
@@ -9723,6 +9735,78 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
                 painter.end();
                 image.save(path + (portrait ? "/portrait-" : "/desktop-") + theme + "-" + tab + ".png");
             };
+            hud.action("tuning");
+            draw();
+            capture("choose");
+            if (hud.modal != "tuning" || !hasAction(hud.hits, "tuning:basic") ||
+                !hasAction(hud.hits, "tuning:advanced") || hasAction(hud.hits, "settings:tuning:eq") ||
+                hud.state()["settingsSearchRect"].isObject()) {
+                qCritical() << "Mode selector" << portrait << theme << hud.modal;
+                return false;
+            }
+            hud.action("tuning:basic");
+            draw();
+            capture("basic");
+            hud.key("Tab", false);
+            if (hud.state()["settingsSearchFocus"].toBool()) {
+                qCritical() << "Hidden tuning search received focus";
+                return false;
+            }
+            if (!hasAction(hud.hits, "settings:toggle:dsp-bypass") ||
+                !hasAction(hud.hits, "setting:dsp-eq:gentle") ||
+                hasAction(hud.hits, "setting:dsp-eq:custom") || hasAction(hud.hits, "settings:tuning:eq")) {
+                qCritical() << "Basic controls" << portrait << theme;
+                return false;
+            }
+            hud.action("setting:dsp-eq:gentle");
+            hud.action("settings:autoeq");
+            draw();
+            if (!hasAction(hud.hits, "settings:found:0")) {
+                return false;
+            }
+            hud.action("settings:clear-search");
+            hud.settingsScroll = 10000;
+            draw();
+            capture("basic-end");
+            if (hasAction(hud.hits, "setting:dsp-space:fx") ||
+                !hasAction(hud.hits, "settings:toggle:dsp-protect")) {
+                qCritical() << "Basic end" << portrait << theme;
+                return false;
+            }
+            if (portrait) {
+                hud.draw(frame, 1920., 50., 1920.);
+                if (hud.settingsScroll != 0. || !hasAction(hud.hits, "settings:toggle:dsp-bypass")) {
+                    qCritical() << "Tuning layout change" << theme << hud.settingsScroll;
+                    return false;
+                }
+                draw();
+            }
+            hud.action("close-modal");
+            draw();
+            hud.action("tuning");
+            draw();
+            if (!hasAction(hud.hits, "settings:toggle:dsp-bypass")) {
+                return false;
+            }
+            hud.action("tuning:advanced");
+            draw();
+            if (host.preference("dsp-eq") != "gentle" || !hasAction(hud.hits, "setting:dsp-eq:custom")) {
+                return false;
+            }
+            hud.action("tuning:basic");
+            draw();
+            if (hasAction(hud.hits, "setting:dsp-eq:custom") || host.preference("dsp-eq") != "gentle") {
+                return false;
+            }
+            hud.action("setting:dsp-eq:off");
+            hud.action("setting:dsp-gain:2");
+            if (host.preference("dsp-eq") != "flat") {
+                return false;
+            }
+            hud.action("tuning:advanced");
+            draw();
+            hud.action("settings:reset-dsp:eq");
+            draw();
             const auto reset = getHit(hud.hits, "settings:reset-dsp:eq");
             if (reset["label"] != "重置本页") {
                 return false;
@@ -9966,7 +10050,9 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
                 }
             }
 #else
-            if (hasAction(hud.hits, "settings:category:tuning")) return false;
+            if (!entry.isEmpty()) {
+                return false;
+            }
 #endif
         }
     }

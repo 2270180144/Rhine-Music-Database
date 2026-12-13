@@ -968,7 +968,7 @@ Item {
                 }
                 return rhine.state.dark ? "#aeb6a5" : "#60685a";
             }
-            text: "搜索设置"
+            text: rhine.state.modal === "tuning" ? "搜索调音选项" : "搜索设置"
         }
         TapHandler {
             enabled: overlay.compactLayout
@@ -1001,7 +1001,11 @@ Item {
             clip: true
             selectByMouse: true
             maximumLength: 200
-            Accessible.name: "搜索设置"
+            Accessible.name: rhine.state.modal === "tuning" ? "搜索调音选项" : "搜索设置"
+            onVisibleChanged: {
+                if (visible && pageFocused)
+                    forceActiveFocus();
+            }
             onTextEdited: rhine.settingsSearch(text)
             onPageTextChanged: {
                 if (text !== pageText)

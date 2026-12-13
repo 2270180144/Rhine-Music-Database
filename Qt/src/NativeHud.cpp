@@ -628,12 +628,12 @@ QJsonObject NativeHud::sourceState() const {
         {"interfaceScale", m_interfaceScale},
         {"textScale", textScale()},
         {"reduced", reduced},
-        {"settingsSearchRect",
-         desktopSettingsOpen() ? rect(desktopSettingsSearchRect()) : QJsonValue(QJsonValue::Null)},
+        {"settingsSearchRect", desktopSettingsOpen() && showSettingsSearch()
+                                   ? rect(desktopSettingsSearchRect())
+                                   : QJsonValue(QJsonValue::Null)},
         {"settingsSearchText", m_settingsSearch},
-        {"settingsSearchFocus",
-         categorizedSettingsOpen() && !closing && !shortcutSettingsVisible() &&
-             m_settingsFocus == "settings:search"},
+        {"settingsSearchFocus", categorizedSettingsOpen() && !closing && !shortcutSettingsVisible() &&
+                                    m_settingsFocus == "settings:search"},
         {"shortcutSettingsVisible", shortcutSettingsVisible()},
         {"shortcutSettingsOpacity", m_shortcutSettingsMotion.opacity},
         {"archiveMaskStrength", archiveMaskStrength},
@@ -857,7 +857,8 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         stopSettingsFlick();
         stopCompactFlick();
     }
-    const bool settingsLayoutChanged = modal == "settings" && m_responsive.compact() != (stageWidth < 1080.);
+    const bool settingsLayoutChanged =
+        (modal == "settings" || modal == "tuning") && m_responsive.compact() != (stageWidth < 1080.);
     if (settingsLayoutChanged) {
         rememberSettingsPage();
         setExpandedPreference({});
@@ -875,7 +876,9 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     }
     m_responsive.resize(stageWidth, windowWidth);
     if (settingsLayoutChanged) {
-        settingsScroll = m_settingsSearch.trimmed().isEmpty() ? settingsOffsets().value(m_settingsCategory) : 0.;
+        settingsScroll = modal != "tuning" && m_settingsSearch.trimmed().isEmpty()
+                             ? settingsOffsets().value(m_settingsCategory)
+                             : 0.;
     }
     const bool compactLayout = m_responsive.compact();
     const auto appliedScale = compactLayout || next["mode"] == "boot" ? 1. : m_interfaceScale;
@@ -1042,15 +1045,15 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
                 playerPanel(0, 0, width);
             } else if (modal == "discover") {
                 discoverPanel(0, 0, width);
-            } else if (modal == "settings") {
+            } else if (modal == "settings" || modal == "tuning") {
                 advanceSettingsFlick(time);
                 prepareCompactSettings();
             } else if (modal == "quality") {
                 qualityPanel(0, 0, width);
             } else if (modal == "audio-cache") {
                 audioCachePanel(0, 0, width);
-            } else if (!modal.isEmpty() && modal != "search" && modal != "saved" &&
-                       modal != "plugins" && modal != "plugin-detail") {
+            } else if (!modal.isEmpty() && modal != "search" && modal != "saved" && modal != "plugins" &&
+                       modal != "plugin-detail") {
                 m_responsive.setAuxiliary(auxiliaryContent());
             } else if (modal.isEmpty() && frame["mode"] == "detail" && !commentsMode &&
                        !m_music->current.isEmpty()) {
@@ -1579,14 +1582,20 @@ double NativeHud::navigationLeft(double width) {
 }
 void NativeHud::navigation(double width) {
     const auto x = navigationLeft(width) + 210;
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    control("声学调音", x + 274, 118, 106, "tuning");
+    constexpr double itemWidth = 138, searchX = -52, savedX = 106;
+#else
+    constexpr double itemWidth = 184, searchX = 0, savedX = 200;
+#endif
     if (m_music->isLocal()) {
-        control("文件夹管理 ＋", x - 210, 118, 184, "discover");
+        control("文件夹管理 ＋", x - 210, 118, itemWidth, "discover");
     } else if (!m_music->isSiren()) {
-        control("发现音乐 ↗", x - 210, 118, 184, "discover");
+        control("发现音乐 ↗", x - 210, 118, itemWidth, "discover");
     }
-    control("音乐检索  /", x, 118, 184, "search");
-    control(m_music->isLocal() ? "本地曲库" : (m_music->isSiren() ? "＋ 塞壬曲库" : "＋ 我的音乐"), x + 200,
-            118, 184, "saved");
+    control("音乐检索  /", x + searchX, 118, itemWidth, "search");
+    control(m_music->isLocal() ? "本地曲库" : (m_music->isSiren() ? "＋ 塞壬曲库" : "＋ 我的音乐"),
+            x + savedX, 118, itemWidth, "saved");
     control(m_host->updater.available() ? "设置 · 更新" : "设置", x + 400, 118, 120, "settings");
 }
 double NativeHud::footerCaptionTop() const {

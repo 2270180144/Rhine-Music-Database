@@ -13,7 +13,7 @@ Item {
 
     QtObject {
         id: panel
-        property var state: ({modal: "settings", lyricsMode: false, commentsMode: false, settingsScrollRect: surface.compactLayout
+        property var state: ({modal: "tuning", lyricsMode: false, commentsMode: false, settingsScrollRect: surface.compactLayout
                 ? {x: 0, y: 0, width: 1000, height: 640} : null})
         property var hits: []
         property string value: ""

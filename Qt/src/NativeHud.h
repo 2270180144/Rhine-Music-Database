@@ -818,7 +818,14 @@ class NativeHud : public QObject {
     int m_autoEqPending = -1;
     int m_autoEqFailed = -1;
     QHash<int, QJsonObject> m_autoEqDownloaded;
+    QString m_tuningMode;
     QString m_tuningTab = "eq";
+    QString tuningPage() const {
+        return m_tuningMode == "advanced" ? m_tuningTab : m_tuningMode == "basic" ? "basic" : "choose";
+    }
+    bool showSettingsSearch() const {
+        return modal != "tuning" || m_tuningMode == "advanced" || !m_settingsSearch.isEmpty();
+    }
     QString m_settingsCategory = "playback";
     QString m_settingsSearch;
     QString m_settingsFocus;

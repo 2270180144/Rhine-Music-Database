@@ -69,5 +69,8 @@ inline constexpr HudGlassTab hudGlassTabs[] = {
     {"home", "资料库", "music.note.square.stack.fill"},
     {"discover", "发现", "safari"},
     {"search", "搜索", "magnifyingglass"},
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    {"tuning", "调音", "waveform"},
+#endif
     {"settings", "设置", "slider.horizontal.3"},
 };

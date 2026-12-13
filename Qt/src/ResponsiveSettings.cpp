@@ -109,10 +109,6 @@ void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::Se
 
     const double split = Width * .41;
     double pairTop = top + AudioFaceHeight + 6.;
-    if (std::any_of(categories.cbegin(), categories.cend(), [](const auto &item) { return item.id == "tuning"; })) {
-        draw("tuning", {Left, pairTop, Width, rowHeight});
-        pairTop += rowHeight;
-    }
     const double listTop = pairTop + CategoryPairHeight + IndexGap;
     draw("playback", {Left, top, Width, AudioFaceHeight}, true);
     const bool hasLyrics = std::any_of(categories.cbegin(), categories.cend(), [](const auto &category) {
@@ -273,6 +269,9 @@ void settingsOptions(ResponsiveHudCanvas &c, const SettingsCard::RowModel &row, 
 }
 
 double ResponsiveHudLayout::settingsContentTop() const {
+    if (m_settings && (m_settings->tuningTab == "choose" || m_settings->tuningTab == "basic")) {
+        return SearchTop;
+    }
     return SearchTop + std::max(SearchHeight, m_settingsTouchSize) + SearchGap;
 }
 
@@ -307,9 +306,12 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
     double titleLeft = Left;
     if (!page.showCategories) {
         const QRectF back{10., 55., touchSize, touchSize};
-        const auto route = page.searching ? QStringLiteral("settings:clear-search")
-                                         : QStringLiteral("settings:index");
-        const auto label = page.searching ? QStringLiteral("退出搜索") : QStringLiteral("返回设置");
+        const auto route = page.searching                ? QStringLiteral("settings:clear-search")
+                           : source["modal"] == "tuning" ? QStringLiteral("close-modal")
+                                                         : QStringLiteral("settings:index");
+        const auto label = page.searching                ? QStringLiteral("退出搜索")
+                           : source["modal"] == "tuning" ? QStringLiteral("返回")
+                                                         : QStringLiteral("返回设置");
         if (page.focus == route) {
             c.border({14., 60., 32., 32.}, c.amber);
         }
@@ -323,18 +325,19 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
         c.terminalHeader(title, "AU", "AUDIO / 音频链路", titleLeft);
     }
 
-    const QRectF search{Left, SearchTop, Width, std::max(SearchHeight, touchSize)};
-    const bool canSubmit = page.searching && !page.matches.isEmpty();
-    c.terminalSearchField(search, page.focus == "settings:search", canSubmit);
-    c.field("settingsSearch", search.adjusted(0., 0., -touchSize, 0.));
-    if (canSubmit) {
-        const QRectF submit{Right - touchSize, search.top(), touchSize, search.height()};
-        if (page.focus == "settings:search-submit") {
-            c.border(submit, c.amber);
+    if (contentTop > SearchTop) {
+        const QRectF search{Left, SearchTop, Width, std::max(SearchHeight, touchSize)};
+        const bool canSubmit = page.searching && !page.matches.isEmpty();
+        c.terminalSearchField(search, page.focus == "settings:search", canSubmit);
+        c.field("settingsSearch", search.adjusted(0., 0., -touchSize, 0.));
+        if (canSubmit) {
+            const QRectF submit{Right - touchSize, search.top(), touchSize, search.height()};
+            if (page.focus == "settings:search-submit") {
+                c.border(submit, c.amber);
+            }
+            c.hit(submit, "settings:search-submit", "打开第一项设置");
         }
-        c.hit(submit, "settings:search-submit", "打开第一项设置");
     }
-
     const double viewportHeight = std::max(0., c.interactionBottom() - contentTop);
     const QRectF viewport{Left, contentTop, Width, viewportHeight};
     const QRectF visualViewport{Left, contentTop, Width, std::max(0., c.contentBottom - contentTop)};
@@ -345,9 +348,7 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
         c.endContent();
         return;
     }
-    const bool tuning = std::any_of(page.categories.cbegin(), page.categories.cend(),
-                                    [](const auto &item) { return item.id == "tuning"; });
-    const double indexHeight = AudioFaceHeight + 6. + CategoryPairHeight + IndexGap + (tuning ? 4 : 3) * categoryHeight;
+    const double indexHeight = AudioFaceHeight + 6. + CategoryPairHeight + IndexGap + 3 * categoryHeight;
     const double indexInset = std::clamp((viewportHeight - indexHeight) * .16, 0., 34.);
     QVector<SettingsSectionLayout> sections;
     double end = contentTop;

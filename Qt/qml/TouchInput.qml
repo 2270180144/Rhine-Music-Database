@@ -124,7 +124,7 @@ Item {
     MouseArea {
         id: tuningInput
         anchors.fill: parent
-        visible: root.backend.state.modal === "settings" && !root.backend.state.closing &&
+        visible: root.backend.state.modal === "tuning" && !root.backend.state.closing &&
             !root.backend.state.viewer && root.backend.hits.some(hit => hit.tuningTrack === true)
         onWidthChanged: track = null
         onHeightChanged: track = null

@@ -66,9 +66,6 @@ struct SettingsCategory {
 
 const SettingsCategory SettingsCategories[]{
     {"playback", QStringLiteral("播放与音频"), "volume"},
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
-    {"tuning", QStringLiteral("声学调音"), "equalizer"},
-#endif
     {"lyrics", QStringLiteral("歌词"), "lyrics-lines"},
     {"interface", QStringLiteral("外观与操作"), "settings"},
     {"sources", QStringLiteral("音乐来源"), "queue-note"},
@@ -253,7 +250,7 @@ SettingsSchema::SettingsContext NativeHud::settingsContext() const {
 }
 
 void NativeHud::refreshSettingsLayout() {
-    if (modal != "settings" || compactSettingsOpen() || m_settingsCategory == "tuning") {
+    if (modal != "settings" || compactSettingsOpen()) {
         return;
     }
     const auto bounds = modalBounds(width);
@@ -349,11 +346,12 @@ void NativeHud::paintSettingsCards(const SettingsCard::Model &model, const Setti
 }
 
 bool NativeHud::desktopSettingsOpen() const {
-    return PlatformFeatures::desktopHudAvailable() && modal == "settings" && !m_responsive.compact();
+    return !m_responsive.compact() &&
+           (modal == "tuning" || (modal == "settings" && PlatformFeatures::desktopHudAvailable()));
 }
 
 bool NativeHud::compactSettingsOpen() const {
-    return modal == "settings" && m_responsive.compact();
+    return (modal == "settings" || modal == "tuning") && m_responsive.compact();
 }
 
 bool NativeHud::stopSettingsFlick() {
@@ -408,14 +406,15 @@ double NativeHud::lyricsFontScale() const {
 }
 
 bool NativeHud::desktopSettingsWide() const {
-    return m_settingsStageWidth >= SettingsMinWide;
+    return modal != "tuning" && m_settingsStageWidth >= SettingsMinWide;
 }
 
 QRectF NativeHud::desktopSettingsViewport() const {
     const auto bounds = modalBounds(m_settingsStageWidth);
     const double sidebar = desktopSettingsWide() ? SettingsSidebarWidth : 0.;
-    return {bounds.x() + 24. + sidebar, bounds.y() + SettingsViewportTop, bounds.width() - 52. - sidebar,
-            bounds.height() - SettingsViewportTop};
+    const double top = showSettingsSearch() ? SettingsViewportTop : 92.;
+    return {bounds.x() + 24. + sidebar, bounds.y() + top, bounds.width() - 52. - sidebar,
+            bounds.height() - top};
 }
 
 QRectF NativeHud::desktopSettingsSearchRect() const {
@@ -448,7 +447,7 @@ SettingsCard::Model NativeHud::categorizedSettingsModel() {
     const bool desktop = desktopSettingsOpen();
     const auto viewport = desktop ? desktopSettingsViewport() : m_responsive.settingsViewport();
     auto model = buildSettingsModel(settingsContext(), viewport, settingsScroll, expandedPreference, textScale());
-    if (m_settingsCategory == "tuning") {
+    if (modal == "tuning") {
         model.confirmTuningReset = m_confirmTuningReset;
         const auto profile = QJsonDocument::fromJson(m_host->preference("dsp-profile").toUtf8()).object();
         if (!profile.isEmpty()) {
@@ -484,20 +483,20 @@ SettingsCard::Model NativeHud::categorizedSettingsModel() {
                 settingsCustomContent(section.meta->customRenderer, model.viewport.width() - 28.).size() *
                 SettingsCompactItemHeight;
         }
-        if (!searching) {
-            section.rows.removeIf([&](const auto &row) {
-                return settingsCategory(section.meta->id, row.descriptor->id) != m_settingsCategory;
-            });
-        }
-    }
-    if (!searching) {
-        model.sections.removeIf([&](const auto &section) {
-            if (section.meta->customRenderer.isEmpty()) {
-                return section.rows.isEmpty();
+        section.rows.removeIf([&](const auto &row) {
+            const auto category = settingsCategory(section.meta->id, row.descriptor->id);
+            if (modal == "tuning") {
+                return category != "tuning";
             }
-            return settingsCategory(section.meta->id) != m_settingsCategory;
+            return category == "tuning" || (!searching && category != m_settingsCategory);
         });
     }
+    model.sections.removeIf([&](const auto &section) {
+        if (section.meta->customRenderer.isEmpty()) {
+            return section.rows.isEmpty();
+        }
+        return modal == "tuning" || (!searching && settingsCategory(section.meta->id) != m_settingsCategory);
+    });
     return model;
 }
 
@@ -506,7 +505,7 @@ QHash<QString, double> &NativeHud::settingsOffsets() {
 }
 
 void NativeHud::rememberSettingsPage() {
-    if (categorizedSettingsOpen() && m_settingsSearch.trimmed().isEmpty() &&
+    if (modal != "tuning" && categorizedSettingsOpen() && m_settingsSearch.trimmed().isEmpty() &&
         (desktopSettingsWide() || !m_settingsShowCategories)) {
         settingsOffsets()[m_settingsCategory] = settingsScroll;
         if (m_settingsFocus != "settings:search") {
@@ -534,23 +533,35 @@ void NativeHud::setSettingsSearch(const QString &text) {
     rememberSettingsPage();
     m_settingsSearch = text;
     m_settingsMatches.clear();
-    m_settingsFocus = "settings:search";
-    settingsScroll = text.trimmed().isEmpty() && (desktopSettingsWide() || !m_settingsShowCategories)
-                         ? settingsOffsets().value(m_settingsCategory)
-                         : 0.;
+    m_settingsFocus = showSettingsSearch() ? QStringLiteral("settings:search") : QString();
+    settingsScroll =
+        modal != "tuning" && text.trimmed().isEmpty() && (desktopSettingsWide() || !m_settingsShowCategories)
+            ? settingsOffsets().value(m_settingsCategory)
+            : 0.;
     setExpandedPreference({});
     m_host->invalidate();
 }
 
 bool NativeHud::categorizedSettingsAction(const QString &value) {
-    if (m_settingsCategory == "tuning" && m_tuningTab == "engine" && value == "settings:tuning-reset") {
+    if (modal == "tuning" && (value == "tuning:basic" || value == "tuning:advanced")) {
+        if (m_tuningMode == value.sliced(7)) {
+            return true;
+        }
+        m_tuningMode = value.sliced(7);
+        m_host->setPreference("tuning-mode", m_tuningMode);
+        settingsScroll = 0;
+        m_settingsFocus = value;
+        m_confirmTuningReset = false;
+        m_host->invalidate();
+        return true;
+    }
+    if (modal == "tuning" && m_tuningTab == "engine" && value == "settings:tuning-reset") {
         m_confirmTuningReset = true;
         m_host->invalidate();
         return true;
     }
     const bool confirm = std::exchange(m_confirmTuningReset, false);
-    if (confirm && m_settingsCategory == "tuning" && m_tuningTab == "engine" &&
-        value == "settings:tuning-confirm") {
+    if (confirm && modal == "tuning" && m_tuningTab == "engine" && value == "settings:tuning-confirm") {
         ++m_irGeneration;
         m_irStatus.clear();
         for (auto key : {"dsp-ir", "dsp-profile", "dsp-last-eq"}) {
@@ -587,7 +598,7 @@ bool NativeHud::categorizedSettingsAction(const QString &value) {
         setSettingsSearch("AutoEQ ");
         return true;
     }
-    if (value == "settings:restore-eq" && m_settingsCategory == "tuning" && m_tuningTab == "eq") {
+    if (value == "settings:restore-eq" && modal == "tuning" && m_tuningTab == "eq") {
         const auto last = m_host->preference("dsp-last-eq");
         if (m_host->preference("dsp-eq") == "off" && (last == "custom" || DspSettings::preset(last))) {
             m_host->setPreference("dsp-eq", last);
@@ -595,7 +606,7 @@ bool NativeHud::categorizedSettingsAction(const QString &value) {
         }
         return true;
     }
-    if (m_settingsCategory == "tuning" && value == "settings:reset-dsp:" + m_tuningTab) {
+    if (modal == "tuning" && value == "settings:reset-dsp:" + m_tuningTab) {
         if (m_tuningTab == "eq") {
             m_host->setPreference("dsp-profile", {});
             m_host->setPreference("dsp-last-eq", {});
@@ -616,7 +627,7 @@ bool NativeHud::categorizedSettingsAction(const QString &value) {
     const auto tabPrefix = QStringLiteral("settings:tuning:");
     if (value.startsWith(tabPrefix)) {
         const auto tab = value.sliced(tabPrefix.size());
-        if (m_settingsCategory == "tuning" && AcousticTuning::validTab(tab)) {
+        if (modal == "tuning" && AcousticTuning::validTab(tab)) {
             m_tuningTab = tab;
             m_settingsFocus = value;
             stopSettingsFlick();
@@ -730,8 +741,12 @@ bool NativeHud::categorizedSettingsAction(const QString &value) {
                     "dsp-profile", QString::fromUtf8(QJsonDocument(profile).toJson(QJsonDocument::Compact)));
                 m_host->setPreference("dsp-eq", "custom");
             }
-            categorizedSettingsAction("settings:category:" + match.category);
-            if (modal == "settings") {
+            if (modal == "tuning") {
+                setSettingsSearch({});
+            } else {
+                categorizedSettingsAction("settings:category:" + match.category);
+            }
+            if (categorizedSettingsOpen()) {
                 if (match.category == "tuning") {
                     m_tuningTab = AcousticTuning::tabFor(match.settingId);
                 }
@@ -757,7 +772,10 @@ bool NativeHud::categorizedSettingsKey(const QString &value, bool command) {
         return false;
     }
     if (value == "Tab" || value == "Backtab") {
-        QStringList actions{QStringLiteral("settings:search")};
+        QStringList actions;
+        if (showSettingsSearch()) {
+            actions.append("settings:search");
+        }
         const auto bounds = compactSettingsOpen()
                                 ? QRectF(0., 0., m_settingsStageWidth, m_responsive.settingsViewport().bottom())
                                 : modalBounds(m_settingsStageWidth);
@@ -771,6 +789,9 @@ bool NativeHud::categorizedSettingsKey(const QString &value, bool command) {
                 !actions.contains(route)) {
                 actions.append(route);
             }
+        }
+        if (actions.isEmpty()) {
+            return true;
         }
         const auto current = actions.indexOf(m_settingsFocus);
         const auto step = value == "Backtab" ? -1 : 1;
@@ -805,7 +826,7 @@ bool NativeHud::categorizedSettingsKey(const QString &value, bool command) {
         m_settingsFocus.clear();
         return true;
     }
-    if (value == "Escape" && !desktopSettingsWide() && !m_settingsShowCategories) {
+    if (modal != "tuning" && value == "Escape" && !desktopSettingsWide() && !m_settingsShowCategories) {
         action("settings:index");
         return true;
     }
@@ -814,8 +835,12 @@ bool NativeHud::categorizedSettingsKey(const QString &value, bool command) {
 
 void NativeHud::findSettingsMatches(const SettingsCard::Model &model, const QString &search) {
     m_settingsMatches.clear();
-    if (search.startsWith("AutoEQ", Qt::CaseInsensitive) && findCategory("tuning")) {
-        const auto query = AutoEq::normalize(search.mid(6));
+    if (search.isEmpty()) {
+        return;
+    }
+    if (modal == "tuning" && (search.startsWith("AutoEQ", Qt::CaseInsensitive) || m_tuningMode == "basic")) {
+        const auto query =
+            AutoEq::normalize(search.startsWith("AutoEQ", Qt::CaseInsensitive) ? search.mid(6) : search);
         const auto &all = AutoEq::catalog();
         for (int i = 0; i < all.size(); ++i) {
             const auto &entry = all.at(i);
@@ -914,7 +939,7 @@ void NativeHud::prepareCompactSettings() {
     ResponsiveHudLayout::SettingsPage page;
     const auto search = m_settingsSearch.simplified();
     page.searching = !search.isEmpty();
-    page.showCategories = m_settingsShowCategories && !page.searching;
+    page.showCategories = modal != "tuning" && m_settingsShowCategories && !page.searching;
     page.focus = m_settingsFocus;
     if (!page.showCategories) {
         page.model = categorizedSettingsModel();
@@ -926,10 +951,10 @@ void NativeHud::prepareCompactSettings() {
         page.matches = m_settingsMatches;
     } else if (!page.showCategories) {
         const auto *category = findCategory(m_settingsCategory);
-        if (m_settingsCategory == "tuning") {
-            page.tuningTab = m_tuningTab;
+        if (modal == "tuning") {
+            page.tuningTab = tuningPage();
         }
-        page.title = category ? category->name : QString();
+        page.title = modal == "tuning" ? QStringLiteral("声学调音") : category ? category->name : QString();
         page.target = std::exchange(m_settingsTarget, {});
         page.targetRenderer = std::exchange(m_settingsTargetRenderer, {});
         page.targetAction = std::exchange(m_settingsTargetAction, {});
@@ -977,19 +1002,22 @@ void NativeHud::desktopSettingsPanel(bool glass) {
     }
     const auto search = m_settingsSearch.simplified();
     const auto *category = findCategory(m_settingsCategory);
-    const auto title = !wide && !m_settingsShowCategories && search.isEmpty() && category
+    const auto title = modal == "tuning" ? QStringLiteral("声学调音")
+                       : !wide && !m_settingsShowCategories && search.isEmpty() && category
                            ? category->name
                            : QStringLiteral("设置");
     const double left = bounds.left() + 24.;
     limited(title, left, bounds.top() + 29., 32., bounds.width() - 172., "demibold");
-    const bool categoryBack = !wide && (!m_settingsShowCategories || !search.isEmpty());
+    const bool categoryBack = modal != "tuning" && !wide && (!m_settingsShowCategories || !search.isEmpty());
     button(categoryBack ? QStringLiteral("← 分类") : QStringLiteral("← 返回"), bounds.right() - 122.,
            bounds.top() + 28., 98., 48.,
-           categoryBack ? (search.isEmpty() ? "settings:index" : "settings:clear-search") : "close-modal", 16,
-           "demibold");
-    fill(left, bounds.top() + 156., bounds.width() - 48., 1., line);
+           modal == "tuning" && !search.isEmpty() ? "settings:clear-search"
+           : categoryBack ? (search.isEmpty() ? "settings:index" : "settings:clear-search")
+                          : "close-modal",
+           16, "demibold");
+    fill(left, viewport.top() - 10., bounds.width() - 48., 1., line);
 
-    if (wide || (m_settingsShowCategories && search.isEmpty())) {
+    if (modal != "tuning" && (wide || (m_settingsShowCategories && search.isEmpty()))) {
         const auto width = wide ? SettingsSidebarWidth - 18. : viewport.width();
         double y = viewport.top();
         for (const auto &item : SettingsCategories) {
@@ -1039,9 +1067,9 @@ void NativeHud::desktopSettingsPanel(bool glass) {
         }
         restore();
         HudScroll::clipHits(hits, int(first), viewport);
-    } else if ((wide || !m_settingsShowCategories) && m_settingsCategory == "tuning") {
+    } else if (modal == "tuning") {
         ResponsiveHudCanvas canvas(*m_glyphs, 1., 1080., dark, glass);
-        const auto maximum = AcousticTuning::paint(canvas, model, viewport, m_tuningTab, m_settingsFocus,
+        const auto maximum = AcousticTuning::paint(canvas, model, viewport, tuningPage(), m_settingsFocus,
                                                    std::exchange(m_settingsTarget, {}));
         m_settingsTargetAction.clear();
         m_settingsTargetRenderer.clear();
@@ -1107,7 +1135,6 @@ void NativeHud::desktopSettingsPanel(bool glass) {
         settingsContentBottom = SettingsViewportTop;
         settingsScroll = 0.;
     }
-
 }
 
 QStringList NativeHud::providerPlaylistEditors() const {
@@ -1542,7 +1569,12 @@ void NativeHud::applySettingValue(const QString &id, const QString &value) {
     if ((id.startsWith("dsp-band-") ||
          ((id == "dsp-low" || id == "dsp-mid" || id == "dsp-high" || id == "dsp-gain") && target != "0")) &&
         (m_host->preference("dsp-eq").isEmpty() || m_host->preference("dsp-eq") == "off")) {
-        m_host->setPreference("dsp-eq", "custom");
+        // 基础页调整前级时，不重新启用已关闭的高级曲线。
+        if (modal == "tuning" && m_tuningMode == "basic" && id == "dsp-gain") {
+            applySettingValue("dsp-eq", "flat");
+        } else {
+            m_host->setPreference("dsp-eq", "custom");
+        }
     }
     if (target == current.canonical && !id.startsWith("dsp-band-")) {
         return;

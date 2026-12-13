@@ -397,6 +397,14 @@ void NativeHud::openModal(QString kind, bool returning) {
             m_music->resumePendingSearch();
         }
     }
+    if (kind == "tuning") {
+        m_tuningMode = m_host->preference("tuning-mode");
+        m_settingsSearch.clear();
+        m_settingsMatches.clear();
+        m_settingsTarget.clear();
+        m_settingsFocus.clear();
+        m_confirmTuningReset = false;
+    }
     if (kind == "settings") {
         m_confirmTuningReset = false;
         if (categorizedSettingsOpen()) {
@@ -448,7 +456,7 @@ void NativeHud::closeModal() {
     }
     const bool directNavigation =
         m_responsive.compact() && !desktopSettingsOpen() &&
-        QStringList{"search", "discover", "settings", "saved", "quality"}.contains(modal);
+        QStringList{"search", "discover", "settings", "tuning", "saved", "quality"}.contains(modal);
     motion.set(false, lastTime, reduced || directNavigation);
     if (wasOpen) {
         playSurfaceSound(false);
@@ -1145,7 +1153,15 @@ void NativeHud::action(QString value) {
     }
     stopSettingsFlick();
     stopCompactFlick();
-    if (value == "settings" && compactSettingsOpen() && !closing &&
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    if (value == "tuning") {
+        if (modal != "tuning" || closing) {
+            openModal("tuning");
+        }
+        return;
+    }
+#endif
+    if (value == "settings" && modal == "settings" && compactSettingsOpen() && !closing &&
         (!m_settingsShowCategories || !m_settingsSearch.isEmpty())) {
         value = "settings:index";
     }
@@ -2375,7 +2391,7 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
     if (frame.isEmpty()) {
         return;
     }
-    if (modal == "settings" && !closing && (value == "ArrowDown" || value == "ArrowUp")) {
+    if (categorizedSettingsOpen() && !closing && (value == "ArrowDown" || value == "ArrowUp")) {
         const auto movement = value == "ArrowDown" ? 66. : -66.;
         settingsScroll = std::clamp(settingsScroll + movement, 0., settingsScrollMaximum());
         return;

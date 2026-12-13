@@ -432,8 +432,8 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             activeTab = QStringLiteral("search");
         } else if (modal == "saved") {
             activeTab = QStringLiteral("saved");
-        } else if (modal == "settings") {
-            activeTab = QStringLiteral("settings");
+        } else if (modal == "settings" || modal == "tuning") {
+            activeTab = modal;
         }
         player(c, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs);
     }
@@ -517,6 +517,11 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         return;
     }
 
+    QStringList routesNav, titles;
+    for (const auto &tab : hudGlassTabs) {
+        routesNav.append(QString::fromLatin1(tab.route));
+        titles.append(QString::fromUtf8(tab.title));
+    }
     if (nativeTabs && !immersive) {
         int activeIndex = -1;
         for (int index = 0; index < int(std::size(hudGlassTabs)); ++index) {
@@ -580,17 +585,19 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
 
         c.beginGlassSurface(tabRect, GlassTabHeight / 2.);
         constexpr double innerLeft = marginX + 4.;
-        constexpr double slotWidth = (barWidth - 8.) / 4.;
-        const QStringList routesNav{"home", "discover", "search", "settings"};
-        const QStringList titles{"资料库", "发现", "搜索", "设置"};
-        const QStringList iconsNav{"database", "compass", "search", "settings"};
+        const double slotWidth = (barWidth - 8.) / routesNav.size();
+
+        QStringList iconsNav{"database", "compass", "search", "settings"};
+        if (routesNav.contains("tuning")) {
+            iconsNav.insert(3, "equalizer");
+        }
         const int activeIndex = routesNav.indexOf(active);
         if (activeIndex >= 0) {
             const double pillX = tabIndicator("navigation", innerLeft + activeIndex * slotWidth);
             const QRectF pillRect(pillX, tabTop + 4., slotWidth, GlassTabHeight - 8.);
             c.roundedFill(pillRect, pillRect.height() / 2., {1., 1., 1., .12});
         }
-        for (int index = 0; index < 4; ++index) {
+        for (int index = 0; index < routesNav.size(); ++index) {
             const QRectF slot(innerLeft + index * slotWidth, tabTop, slotWidth, GlassTabHeight);
             const bool selected = active == routesNav[index];
             const QJsonArray fg = selected ? c.amber : QJsonArray{.91, .94, .99, .78};
@@ -661,18 +668,20 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         c.hit({273, top + 12, 44, 44}, "player:toggle", m_player.playing ? "暂停" : "播放");
         c.icon("next", 341, top + 24, 20);
         c.hit({329, top + 12, 44, 44}, "player:next", "下一首");
-        const double nav = top + 67, cellWidth = 393. / 4;
+        const double nav = top + 67, cellWidth = 393. / routesNav.size();
         const double navHeight = std::max(0., m_height - BottomGestureInset - nav);
         c.fill({0, nav, 393, .7}, c.line);
-        const QStringList routesNav{"home", "discover", "search", "settings"};
-        const QStringList titles{"资料库", "发现", "搜索", "设置"};
-        const QStringList captions{"ARCHIVE", "DISCOVER", "SEARCH", "SETTINGS"};
+
+        QStringList captions{"ARCHIVE", "DISCOVER", "SEARCH", "SETTINGS"};
+        if (routesNav.contains("tuning")) {
+            captions.insert(3, "TUNING");
+        }
         const int activeIndex = routesNav.indexOf(active);
         if (activeIndex >= 0) {
             c.fill({tabIndicator("navigation", activeIndex * cellWidth + 12), nav, cellWidth - 24, 2},
                    c.amber);
         }
-        for (int index = 0; index < 4; ++index) {
+        for (int index = 0; index < routesNav.size(); ++index) {
             const QRectF cell(index * cellWidth, nav, cellWidth, navHeight);
             const bool selected = active == routesNav[index];
             if (index > 0) {
@@ -709,12 +718,14 @@ QJsonObject ResponsiveHudLayout::state(QJsonObject s) const {
     for (const auto &name : {"playerBounds", "seek", "volume"}) {
         s[name] = m_fields.contains(name) ? m_fields.value(name) : QJsonValue(QJsonValue::Null);
     }
-    s["settingsSearchRect"] = s["modal"] == "settings" && m_fields.contains("settingsSearch")
-                                  ? m_fields.value("settingsSearch")
-                                  : QJsonValue(QJsonValue::Null);
-    s["settingsScrollRect"] = s["modal"] == "settings" && m_fields.contains("settingsScroll")
-                                   ? m_fields.value("settingsScroll")
-                                   : QJsonValue(QJsonValue::Null);
+    s["settingsSearchRect"] =
+        (s["modal"] == "settings" || s["modal"] == "tuning") && m_fields.contains("settingsSearch")
+            ? m_fields.value("settingsSearch")
+            : QJsonValue(QJsonValue::Null);
+    s["settingsScrollRect"] =
+        (s["modal"] == "settings" || s["modal"] == "tuning") && m_fields.contains("settingsScroll")
+            ? m_fields.value("settingsScroll")
+            : QJsonValue(QJsonValue::Null);
     if (s["compactAggregateSearch"].toBool()) {
         s["compactInputVisible"] = true;
         return s;

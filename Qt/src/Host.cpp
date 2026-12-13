@@ -2388,6 +2388,7 @@ const QStringList &preferenceKeys() {
         "archive-mask-strength",
         "debug-mode",
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+        "tuning-mode",
         "dsp-eq",
         "dsp-profile",
         "dsp-fade",
