@@ -722,9 +722,9 @@ const QVector<SettingDescriptor> &descriptors() {
                          .actionPrefix = "setting:audio-exclusive:"},
              .storage = StorageType::OnOff,
              .order = 140,
-             .titleEn = "EXCLUSIVE AUDIO",
+             .titleEn = "WASAPI EXCLUSIVE AUDIO",
              .titleZh = "音频独占输出",
-             .description = "独占系统默认音频设备，其他应用可能无法发声；设备不允许独占时请关闭此选项。",
+             .description = "独占默认音频设备，下次播放生效。",
              .restartHint = QStringLiteral("下一次播放生效"),
              .defaultValue = Off,
              .choices = onOffChoices()});
@@ -815,7 +815,7 @@ const QVector<SettingDescriptor> &descriptors() {
             presets.append(SettingChoice{p.key, p.name});
         dspChoice("dsp-eq", "EQUALIZER", "均衡器", "突出低音或人声，也可逐段调整音色。", std::move(presets));
         const auto dspGain = [&](const QString &key, const QString &title, const QString &zh,
-                                 const QString &description, bool band) {
+                                 const QString &description) {
             add({.id = key,
                  .section = SectionId::Audio,
                  .kind = SettingKind::Stepper,
@@ -832,11 +832,6 @@ const QVector<SettingDescriptor> &descriptors() {
                  .minimum = key=="dsp-gain"?-24:-20,
                  .maximum = key=="dsp-gain"?24:20,
                  .step = 1,
-                 .visible = band ? +[](const SettingsContext &context) {
-                     if(!context.host) return false;
-                     const auto eq=context.host->preference("dsp-eq");
-                     return eq=="custom" || DspSettings::preset(eq)!=nullptr;
-                 } : nullptr,
                  .label = [](const SettingsContext &, const SettingsValue &value) {
                      return QString::number(value.integer) + " dB";
                  }});
@@ -849,13 +844,12 @@ const QVector<SettingDescriptor> &descriptors() {
         static_assert(bandDescriptions.size() == DspSettings::frequencies.size());
         for (size_t i = 0; i < bandDescriptions.size(); ++i) {
             const int hz = DspSettings::frequencies[i];
-            dspGain(DspSettings::bandKey(hz), "EQ BAND", QString::number(hz) + " Hz",
-                    bandDescriptions[i], true);
+            dspGain(DspSettings::bandKey(hz), "EQ BAND", QString::number(hz) + " Hz", bandDescriptions[i]);
         }
-        dspGain("dsp-gain", "PREAMP", "前级增益（正增益自动限幅）", "整体调高或调低音量。", false);
-        dspGain("dsp-low", "BASS", "低音", "调整低频的量感。", false);
-        dspGain("dsp-mid", "MID", "中音", "调整人声与乐器的厚度。", false);
-        dspGain("dsp-high", "TREBLE", "高音", "调整高频亮度。", false);
+        dspGain("dsp-gain", "PREAMP", "前级增益（正增益自动限幅）", "整体调高或调低音量。");
+        dspGain("dsp-low", "BASS", "低音", "调整低频的量感。");
+        dspGain("dsp-mid", "MID", "中音", "调整人声与乐器的厚度。");
+        dspGain("dsp-high", "TREBLE", "高音", "调整高频亮度。");
         dspChoice("dsp-crossfeed", "CROSSFEED", "耳机串馈", "左右耳混入少量对侧声音，减轻左右分离感。");
         dspChoice("dsp-space", "STEREO FX", "立体声音效", "拓宽左右声场，或加入房间混响。",
                   {{Off, "关闭"}, {"wide", "加宽"}, {"room", "房间混响"}, {"fx", "自定义"}});

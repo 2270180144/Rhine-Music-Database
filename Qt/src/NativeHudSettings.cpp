@@ -84,7 +84,7 @@ const SettingsCategory *findCategory(const QString &id) {
 
 QString settingsCategory(SettingsSchema::SectionId section, const QString &id = {}) {
     using SettingsSchema::SectionId;
-    if (id.startsWith("dsp-")) {
+    if (id.startsWith("dsp-") || id == "audio-exclusive") {
         return "tuning";
     }
     if (id == "desktop-lyrics" || id == "menu-bar-lyrics" || id == "lyrics-blur" ||
@@ -151,7 +151,8 @@ QString settingFocusAction(const SettingsCard::RowModel &row, bool compact = fal
     if (descriptor.id.startsWith("dsp-") && descriptor.storage == SettingsSchema::StorageType::Enum) {
         return descriptor.binding.actionPrefix + row.value.canonical;
     }
-    if ((compact || descriptor.id.startsWith("dsp-")) && descriptor.storage == SettingsSchema::StorageType::OnOff) {
+    if ((compact || descriptor.id.startsWith("dsp-") || descriptor.id == "audio-exclusive") &&
+        descriptor.storage == SettingsSchema::StorageType::OnOff) {
         return QStringLiteral("settings:toggle:") + descriptor.id;
     }
     switch (descriptor.kind) {
@@ -586,17 +587,27 @@ bool NativeHud::categorizedSettingsAction(const QString &value) {
         setSettingsSearch("AutoEQ ");
         return true;
     }
+    if (value == "settings:restore-eq" && m_settingsCategory == "tuning" && m_tuningTab == "eq") {
+        const auto last = m_host->preference("dsp-last-eq");
+        if (m_host->preference("dsp-eq") == "off" && (last == "custom" || DspSettings::preset(last))) {
+            m_host->setPreference("dsp-eq", last);
+            m_host->invalidate();
+        }
+        return true;
+    }
     if (m_settingsCategory == "tuning" && value == "settings:reset-dsp:" + m_tuningTab) {
         if (m_tuningTab == "eq") {
             m_host->setPreference("dsp-profile", {});
             m_host->setPreference("dsp-last-eq", {});
         }
+        if (m_tuningTab == "fx") {
+            ++m_irGeneration;
+            m_irStatus.clear();
+        }
         for (const auto &d : SettingsSchema::descriptors()) {
-            if (d.id.startsWith("dsp-") && d.id != "dsp-crossfeed" && d.id != "dsp-convolver" &&
-                d.id != "dsp-ir-mix" && AcousticTuning::tabFor(d.id) == m_tuningTab) {
-                const bool keepEq = d.id == "dsp-eq" && m_host->preference(d.id) != "off" &&
-                                    !m_host->preference(d.id).isEmpty();
-                m_host->setPreference(d.id, keepEq ? "custom" : d.defaultValue);
+            if ((d.id.startsWith("dsp-") || d.id == "audio-exclusive") &&
+                AcousticTuning::tabFor(d.id) == m_tuningTab) {
+                m_host->setPreference(d.id, d.defaultValue);
             }
         }
         m_host->invalidate();
@@ -626,7 +637,9 @@ bool NativeHud::categorizedSettingsAction(const QString &value) {
         return categorizedSettingsAction("settings:found:0");
     }
     const auto togglePrefix = QStringLiteral("settings:toggle:");
-    if (value.startsWith(togglePrefix) && (compactSettingsOpen() || value.startsWith("settings:toggle:dsp-"))) {
+    if (value.startsWith(togglePrefix) &&
+        (compactSettingsOpen() || value.startsWith("settings:toggle:dsp-") ||
+         value == "settings:toggle:audio-exclusive")) {
         const auto id = value.sliced(togglePrefix.size());
         const auto *descriptor = SettingsSchema::find(id);
         const auto context = settingsContext();
@@ -1512,8 +1525,7 @@ void NativeHud::applySettingValue(const QString &id, const QString &value) {
     }
     if ((id == "dsp-eq" && target != "off") || id.startsWith("dsp-band-") || id == "dsp-low" ||
         id == "dsp-mid" || id == "dsp-high") {
-        if (!m_host->preference("dsp-profile").isEmpty() &&
-            !(id == "dsp-eq" && current.canonical == "off" && target == "custom")) {
+        if (!m_host->preference("dsp-profile").isEmpty()) {
             m_host->setPreference("dsp-profile", {});
             m_host->invalidate();
         }
@@ -1527,7 +1539,8 @@ void NativeHud::applySettingValue(const QString &id, const QString &value) {
             m_host->setPreference("dsp-eq", "custom");
         }
     }
-    if ((id == "dsp-low" || id == "dsp-mid" || id == "dsp-high") && target != "0" &&
+    if ((id.startsWith("dsp-band-") ||
+         ((id == "dsp-low" || id == "dsp-mid" || id == "dsp-high" || id == "dsp-gain") && target != "0")) &&
         (m_host->preference("dsp-eq").isEmpty() || m_host->preference("dsp-eq") == "off")) {
         m_host->setPreference("dsp-eq", "custom");
     }

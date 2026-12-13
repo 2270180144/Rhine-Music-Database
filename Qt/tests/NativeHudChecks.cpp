@@ -9677,7 +9677,9 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
             hud.openModal("settings");
             draw();
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-            if (!hasAction(hud.hits, "settings:category:tuning") || hasAction(hud.hits, "expand:dsp-eq")) {
+            if (!hasAction(hud.hits, "settings:category:tuning") || hasAction(hud.hits, "expand:dsp-eq") ||
+                hasAction(hud.hits, "expand:audio-exclusive") ||
+                hasAction(hud.hits, "settings:toggle:audio-exclusive")) {
                 qCritical() << "Missing acoustic tuning category" << portrait << theme;
                 return false;
             }
@@ -9692,14 +9694,14 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
             auto settings = AppStorage::settings();
             QVariantMap saved;
             for (const auto &key : settings.allKeys()) {
-                if (key.startsWith("panel/dsp-")) {
+                if (key.startsWith("panel/dsp-") || key == "panel/audio-exclusive") {
                     saved.insert(key, settings.value(key));
                     settings.remove(key);
                 }
             }
             const auto restore = qScopeGuard([&] {
                 for (const auto &key : settings.allKeys()) {
-                    if (key.startsWith("panel/dsp-")) {
+                    if (key.startsWith("panel/dsp-") || key == "panel/audio-exclusive") {
                         settings.remove(key);
                     }
                 }
@@ -9707,7 +9709,60 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
                     settings.setValue(it.key(), it.value());
                 }
             });
-            hud.action("settings:tuning:engine");
+            const auto path = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+            const auto capture = [&](QString tab) {
+                if (path.isEmpty()) {
+                    return;
+                }
+                QDir().mkpath(path);
+                QImage image(qRound(width * 2), 2160, QImage::Format_ARGB32_Premultiplied);
+                image.fill(QColor("#131c29"));
+                QPainter painter(&image);
+                painter.scale(2, 2);
+                glyphs.commands(painter, hud.commands, [&host](QString key) { return host.image(key); });
+                painter.end();
+                image.save(path + (portrait ? "/portrait-" : "/desktop-") + theme + "-" + tab + ".png");
+            };
+            const auto reset = getHit(hud.hits, "settings:reset-dsp:eq");
+            if (reset["label"] != "重置本页") {
+                return false;
+            }
+            for (const QString tab : {"eq", "dynamics", "fx", "volume", "engine"}) {
+                hud.action("settings:tuning:" + tab);
+                draw();
+                if (tab == "engine") {
+                    capture(tab);
+                }
+                const auto button = getHit(hud.hits, "settings:reset-dsp:" + tab);
+                for (auto key : {"x", "y", "width", "height"}) {
+                    if (button[key] != reset[key]) {
+                        return false;
+                    }
+                }
+                if (tab == "dynamics") {
+                    const auto track = getHit(hud.hits, "setting:dsp-threshold:-180");
+                    if (!track["tuningTrack"].toBool() || track["step"].toInt() != 5) {
+                        return false;
+                    }
+                }
+            }
+#ifdef Q_OS_WIN
+            if (!hasAction(hud.hits, "settings:toggle:audio-exclusive")) {
+                return false;
+            }
+            hud.action("settings:toggle:audio-exclusive");
+            if (host.preference("audio-exclusive") != "on") {
+                return false;
+            }
+            hud.action("settings:reset-dsp:engine");
+            if (host.preference("audio-exclusive") != "off") {
+                return false;
+            }
+#else
+            if (hasAction(hud.hits, "settings:toggle:audio-exclusive")) {
+                return false;
+            }
+#endif
             draw();
             if (!hasAction(hud.hits, "settings:toggle:dsp-432")) {
                 return false;
@@ -9734,11 +9789,13 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
                 host.setPreference(key, "5");
             }
             hud.action("settings:tuning-reset");
+            hud.settingsScroll = 10000.;
             draw();
             if (!hasAction(hud.hits, "settings:tuning-confirm")) {
                 return false;
             }
             hud.action("settings:tuning-confirm");
+            hud.settingsScroll = 0.;
             if (!host.preference("dsp-profile").isEmpty() || !host.preference("dsp-last-eq").isEmpty() ||
                 !host.preference("dsp-ir").isEmpty() || host.preference("dsp-band-32") != "0" ||
                 host.preference("dsp-fade") != "240" || DspSettings::read(settings)) {
@@ -9792,6 +9849,18 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
             if (!autoEq || !autoEq->autoEq || autoEq->count != 10 || autoEq->preampDb != -4.8f) {
                 return false;
             }
+            hud.action("setting:dsp-eq:off");
+            hud.settingsScroll = 0.;
+            draw();
+            capture("restore");
+            if (getHit(hud.hits, "settings:restore-eq")["label"] != "恢复上次 · AutoEQ") {
+                return false;
+            }
+            hud.action("settings:restore-eq");
+            const auto restored = DspSettings::read(settings);
+            if (!restored || !restored->autoEq) {
+                return false;
+            }
             hud.action("setting:dsp-gain:3");
             hud.action("settings:autoeq-clear");
             const auto cleared = DspSettings::read(settings);
@@ -9804,6 +9873,11 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
             if (!eq || eq->autoEq || eq->count != 10 || eq->bands[1].db != -.2f) {
                 return false;
             }
+            hud.action("setting:dsp-eq:off");
+            hud.action("settings:restore-eq");
+            if (host.preference("dsp-eq") != "gentle") {
+                return false;
+            }
             hud.action("setting:dsp-band-32:5");
             hud.action("setting:dsp-low:3");
             eq = DspSettings::read(AppStorage::settings());
@@ -9814,18 +9888,6 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
             hud.action("setting:dsp-eq:custom");
             hud.action("setting:dsp-band-32:5");
             hud.action("setting:dsp-band-16000:3");
-            const auto path = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
-            const auto capture = [&](QString tab) {
-                if (path.isEmpty()) return;
-                QDir().mkpath(path);
-                QImage image(qRound(width * 2), 2160, QImage::Format_ARGB32_Premultiplied);
-                image.fill(QColor("#131c29"));
-                QPainter painter(&image);
-                painter.scale(2, 2);
-                glyphs.commands(painter, hud.commands, [&host](QString key) { return host.image(key); });
-                painter.end();
-                image.save(path + (portrait ? "/portrait-" : "/desktop-") + theme + "-" + tab + ".png");
-            };
             draw();
             capture("eq");
             hud.settingsScroll = 10000;
@@ -9865,8 +9927,11 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
             if (!effects || !effects->limiter || effects->boost != 1.5f) {
                 return false;
             }
-            hud.action("settings:toggle:dsp-protect");
-            hud.action("setting:dsp-boost:100");
+            hud.action("settings:reset-dsp:volume");
+            if (host.preference("dsp-boost") != "100" || host.preference("dsp-protect") != "off" ||
+                host.preference("dsp-band-16000") != "4") {
+                return false;
+            }
             hud.action("settings:tuning:fx");
             draw();
             if (!hasAction(hud.hits, "setting:dsp-space:wide") || hud.settingsScroll != 0.) {

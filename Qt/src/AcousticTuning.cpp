@@ -60,7 +60,7 @@ void curve(ResponsiveHudCanvas &c, QRectF plot, const QVector<const Row *> &band
 }
 
 QString tabFor(const QString &id) {
-    if (id == "dsp-bypass" || id == "dsp-432") {
+    if (id == "audio-exclusive" || id == "dsp-bypass" || id == "dsp-432") {
         return "engine";
     }
     if (id == "dsp-fade" || id == "dsp-boost" || id == "dsp-protect") {
@@ -103,14 +103,19 @@ double paint(ResponsiveHudCanvas &c, SettingsCard::Model &model, QRectF view, co
     }
     const auto panel = c.glass() ? tint(c.surface, .77) : c.surface;
     const auto edge = tint(c.ink, .22);
-    const QRectF hint(view.left(), view.top(), view.width(), 36);
+    const QRectF hint(view.left(), view.top(), view.width(), touch);
+    const QRectF reset(hint.right() - 106, hint.top(), 106, touch);
+    const QString resetAction = "settings:reset-dsp:" + tab;
     c.fill(hint, panel);
-    c.fill({hint.left(), hint.top(), 3, 36}, c.amber);
-    c.text("Flick DSP", hint.left() + 14, hint.top() + 9, size - 1, 115, "demibold");
+    c.fill({hint.left(), hint.top(), 3, touch}, c.amber);
+    c.text("Flick DSP", hint.left() + 14, hint.center().y() - 10, size - 1, 90, "demibold");
     c.rightText(rows["dsp-bypass"]->value.boolean ? QStringLiteral("已旁路")
                                                   : rows["dsp-eq"]->descriptor->restartHint,
-                hint.right() - 14, hint.top() + 9, size - 1, "regular", c.muted);
-    view.adjust(0, 42, 0, 0);
+                reset.left() - 14, hint.center().y() - 10, size - 1, "regular", c.muted);
+    c.border(reset, focus == resetAction ? c.amber : edge);
+    c.centered("重置本页", reset.center().x(), reset.center().y(), size - 1, "demibold", c.ink);
+    c.hit(reset, resetAction, "重置本页");
+    view.adjust(0, touch + 6, 0, 0);
     const double tabHeight = std::max(touch, 46.);
     const double w = view.width() / 5.;
     for (int i = 0; i < 5; ++i) {
@@ -187,13 +192,28 @@ double paint(ResponsiveHudCanvas &c, SettingsCard::Model &model, QRectF view, co
             locate(id);
             const bool toggle = row.descriptor->storage == SettingsSchema::StorageType::OnOff;
             if (draw) {
-                if (id == "dsp-eq" && row.value.canonical == "off" && !model.lastEq.isEmpty()) {
-                    button({x + width - 88, y + 3, 72, touch}, "恢复", "setting:dsp-eq:" + model.lastEq,
-                           false);
+                QString previous;
+                if (id == "dsp-eq" && row.value.canonical == "off") {
+                    for (const auto &option : row.choices) {
+                        if (option.value == model.lastEq && option.value != "off") {
+                            previous = option.value == "custom" && !model.autoEqName.isEmpty()
+                                           ? QStringLiteral("AutoEQ")
+                                           : option.label;
+                        }
+                    }
+                }
+                const bool restore = !previous.isEmpty();
+                if (restore) {
+                    button({x + width - 176, y + (64 - touch) / 2, 160, touch}, "恢复上次 · " + previous,
+                           "settings:restore-eq", false);
                 }
                 c.text(row.descriptor->titleZh, x + 16, y + 12, size, inner - 70, "demibold");
-                c.text(row.descriptor->description, x + 16, y + 38, 12, inner - (toggle ? 66 : 0), "regular",
-                       c.muted);
+                c.text(restore ? QStringLiteral("重新启用上次的设置") : row.descriptor->description, x + 16,
+                       y + 38, 12,
+                       inner - (restore  ? 168
+                                : toggle ? 66
+                                         : 0),
+                       "regular", c.muted);
             }
             if (toggle) {
                 const bool on = row.value.canonical == "on" || (id == "dsp-limiter" && protectedOutput);
@@ -205,7 +225,7 @@ double paint(ResponsiveHudCanvas &c, SettingsCard::Model &model, QRectF view, co
                 int i = 0;
                 for (const auto &opt : row.choices) {
                     const bool second = eq && i >= 4;
-                    const double cell = (inner + 6) / 4;
+                    const double cell = (inner + 6) / (second ? 3 : 4);
                     const auto label = opt.value == "room" ? QStringLiteral("房间") : opt.label;
                     button({x + 16 + (i % 4) * cell, y + 64 + (second ? touch + 6 : 0), cell - 6, touch},
                            label, row.descriptor->binding.actionPrefix + opt.value,
@@ -213,8 +233,6 @@ double paint(ResponsiveHudCanvas &c, SettingsCard::Model &model, QRectF view, co
                     ++i;
                 }
                 if (eq) {
-                    button({x + 16 + 3 * (inner + 6) / 4, y + 70 + touch, (inner + 6) / 4 - 6, touch}, "重置",
-                           "settings:reset-dsp:eq", false);
                     y += touch + 6;
                 }
                 y += choicesHeight;
@@ -234,21 +252,22 @@ double paint(ResponsiveHudCanvas &c, SettingsCard::Model &model, QRectF view, co
                 const double hitTop = y + h - touch;
                 const double start = x + (row ? touch + 16 : 18), length = width - 2 * (start - x);
                 c.fill({start, cy - 1, length, 2}, tint(c.ink, .29));
-                if (row && enabled) {
-                    c.fill({start, cy - 1, length * fraction, 2.5}, c.amber);
+                if (row) {
+                    c.fill({start, cy - 1, length * fraction, 2.5}, enabled ? c.amber : c.muted);
                     const auto prefix = row->descriptor->binding.actionPrefix;
                     if (row->descriptor->id.startsWith("dsp-band-")) {
                         c.centered(row->descriptor->description, x + width / 2, y + 15, 11, "regular",
                                    c.muted);
                     }
-                    const auto count = row->numericValues.size();
-                    const double step = length / (count - 1);
-                    for (int i = 0; i < count; ++i) {
-                        const auto value = QString::number(row->numericValues[i]);
-                        const auto l = start + std::max(0., i - .5) * step;
-                        const auto r = std::min(start + length, start + (i + .5) * step);
-                        c.hit(QRectF(l, hitTop, r - l, touch).intersected(view), prefix + value, title,
-                              {{"tuningTrack", true}});
+                    // 一条轨道只保留一个命中区域，拖动时使用按下瞬间的范围和步长。
+                    const auto &values = row->numericValues;
+                    if (values.size() > 1) {
+                        c.hit(QRectF(start, hitTop, length, touch).intersected(view),
+                              prefix + row->value.canonical, title,
+                              {{"tuningTrack", true},
+                               {"minimum", values.first()},
+                               {"maximum", values.last()},
+                               {"step", row->descriptor->step}});
                     }
                     for (bool plus : {false, true}) {
                         auto next = plus ? row->incrementValue : row->decrementValue;
@@ -317,9 +336,11 @@ double paint(ResponsiveHudCanvas &c, SettingsCard::Model &model, QRectF view, co
                 c.text(QStringLiteral("AutoEQ %1 dB · 总前级 %2 dB").arg(model.autoEqGain).arg(preamp),
                        x + 16, y + 82, size - 1, inner, "regular", c.ink);
             } else if (draw) {
-                c.text(bands.isEmpty() ? "均衡器关闭" : "十段增益  /  ±20 dB", x + 16, y, 12, inner,
-                       "regular", c.muted);
-                curve(c, {x + 25, y + 29, width - 50, 105}, bands);
+                c.text(rows["dsp-eq"]->value.canonical == "off" ? "均衡器关闭 · 调整频段将启用自定义"
+                                                                : "十段增益  /  ±20 dB",
+                       x + 16, y, 12, inner, "regular", c.muted);
+                curve(c, {x + 25, y + 29, width - 50, 105},
+                      rows["dsp-eq"]->value.canonical == "off" ? QVector<const Row *>{} : bands);
             }
             y += 166;
             gain(rows["dsp-gain"], automatic ? "额外增益" : "前置放大 · 正增益自动限幅");
@@ -349,9 +370,9 @@ double paint(ResponsiveHudCanvas &c, SettingsCard::Model &model, QRectF view, co
                 tone();
             }
             section("GEQ", "图形均衡器",
-                    automatic         ? "调整将清除 AutoEQ"
-                    : bands.isEmpty() ? "选择自定义后可调节"
-                                      : "10 BAND / 32 Hz — 16 kHz",
+                    automatic                                  ? "调整将清除 AutoEQ"
+                    : rows["dsp-eq"]->value.canonical == "off" ? "调整将启用自定义"
+                                                               : "10 BAND / 32 Hz — 16 kHz",
                     10 * pitch + 12);
             y += 5;
             for (int i = 0; i < 10; ++i) {
@@ -371,8 +392,6 @@ double paint(ResponsiveHudCanvas &c, SettingsCard::Model &model, QRectF view, co
                 tone();
             }
         } else if (tab == "dynamics") {
-            button({x + width - 72, y, 72, touch}, "重置", "settings:reset-dsp:dynamics", false);
-            y += touch;
             section("CO", "压缩器", "COMPRESSOR", 76 + 5 * pitch);
             choice("dsp-compressor");
             for (const auto *key :
@@ -391,8 +410,6 @@ double paint(ResponsiveHudCanvas &c, SettingsCard::Model &model, QRectF view, co
                 info("LM", "自动限幅", "ANTI-CLIPPING", "正增益或防止削波已强制开启限幅器");
             }
         } else if (tab == "fx") {
-            button({x + width - 72, y, 72, touch}, "重置", "settings:reset-dsp:fx", false);
-            y += touch;
             section("FX", "空间效果", "SPATIAL", choicesHeight + 66);
             choice("dsp-space");
             choice("dsp-crossfeed");
@@ -436,6 +453,15 @@ double paint(ResponsiveHudCanvas &c, SettingsCard::Model &model, QRectF view, co
             section("Hz", "参考音高", "EXPERIMENTAL", 66);
             choice("dsp-432");
             y += 16;
+            column();
+#ifdef Q_OS_WIN
+            section("OUT", "独占输出", "WASAPI", 96);
+            choice("audio-exclusive");
+            if (draw) {
+                c.text("其他应用可能无法发声", x + 16, y - 5, 12, inner, "regular", c.muted);
+            }
+            y += 46;
+#endif
             section("DF", "恢复调音默认值", "RESET", touch + 24);
             if (model.confirmTuningReset) {
                 button({x + 16, y + 10, inner * .45, touch}, "取消", "settings:tuning-cancel", false);
@@ -445,8 +471,7 @@ double paint(ResponsiveHudCanvas &c, SettingsCard::Model &model, QRectF view, co
                 button({x + 16, y + 10, inner, touch}, "重置全部音效与曲线", "settings:tuning-reset", false);
             }
             y += touch + 40;
-            column();
-            info("DL", "USB 音频 UAC2", "未接入", "设备、输出格式与 DSD 选项");
+
         } else {
             section("VOL", "音量扩展", "100% — 200%", pitch + 76);
             parameter("dsp-boost");
