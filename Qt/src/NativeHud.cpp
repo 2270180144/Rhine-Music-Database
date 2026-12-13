@@ -8,6 +8,7 @@
 #include "PlatformFeatures.h"
 #include "PlayerBar.h"
 #include "ProviderRegistry.h"
+#include "ToolbarIcons.h"
 #include <QDebug>
 #include <QColor>
 #include <QImage>
@@ -1525,7 +1526,8 @@ void NativeHud::archiveMask(double width) {
 void NativeHud::brand() {
     const auto name = m_music->libraryName();
     const auto top = 115.425 - 40 * (textScale() - 1);
-    const auto available = std::min(720.0, width * 0.45);
+    // 窄横屏给右侧工具栏保留空间，长标题仍按原有方式滚动或截断。
+    const auto available = std::min({720., width * .45, width - 789.});
     const auto measured = m_glyphs->width(name, 44, "bold");
     if (m_archiveAlbumTitle != name) {
         m_archiveAlbumTitle = name;
@@ -1581,22 +1583,66 @@ double NativeHud::navigationLeft(double width) {
     return width - 789;
 }
 void NativeHud::navigation(double width) {
-    const auto x = navigationLeft(width) + 210;
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
-    control("声学调音", x + 274, 118, 106, "tuning");
-    constexpr double itemWidth = 138, searchX = -52, savedX = 106;
-#else
-    constexpr double itemWidth = 184, searchX = 0, savedX = 200;
-#endif
-    if (m_music->isLocal()) {
-        control("文件夹管理 ＋", x - 210, 118, itemWidth, "discover");
-    } else if (!m_music->isSiren()) {
-        control("发现音乐 ↗", x - 210, 118, itemWidth, "discover");
+    struct Item {
+        QString action, label, icon;
+        bool iconOnly = false;
+        double width = 24.;
+    };
+    QList<Item> items;
+    const bool local = m_music->isLocal();
+    if (local || !m_music->isSiren()) {
+        items.append({"discover", local ? "文件夹管理" : "发现音乐", ToolbarIcons::binoculars});
     }
-    control("音乐检索  /", x + searchX, 118, itemWidth, "search");
-    control(m_music->isLocal() ? "本地曲库" : (m_music->isSiren() ? "＋ 塞壬曲库" : "＋ 我的音乐"),
-            x + savedX, 118, itemWidth, "saved");
-    control(m_host->updater.available() ? "设置 · 更新" : "设置", x + 400, 118, 120, "settings");
+    items.append(
+        {"saved", local ? "本地曲库" : (m_music->isSiren() ? "塞壬曲库" : "我的音乐"), ToolbarIcons::books});
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    items.append({"tuning", "声学调音", ToolbarIcons::waveform});
+#endif
+    items.append({"search", "音乐检索", ToolbarIcons::search, true});
+    const bool update = m_host->updater.available();
+    items.append({"settings", update ? "设置 · 更新" : "设置", ToolbarIcons::settings, true});
+
+    // 按内容确定宽度，右侧贴齐资料区边距。图标按钮与文字按钮共享同一条中心线。
+    constexpr double gap = 42., padding = 16., center = 145.;
+    const double font = std::min(20., 24. / textScale());
+    double x = width - 76. - gap * (items.size() - 1);
+    for (auto &item : items) {
+        if (!item.iconOnly) {
+            item.width += 9. + m_glyphs->width(item.label, font, "demibold");
+        }
+        x -= item.width;
+    }
+    for (const auto &item : std::as_const(items)) {
+        if (m_contentSink) {
+            m_contentSink->action(item.label, item.action);
+            continue;
+        }
+        hits.append(QJsonObject{{"x", x - padding},
+                                {"y", center - 25.},
+                                {"width", item.width + 2 * padding},
+                                {"height", 50.},
+                                {"action", item.action},
+                                {"label", item.label},
+                                {"toolbar", true}});
+        if (item.action == "search") {
+            auto tint = ink();
+            for (int i = -6; i <= 6; ++i) {
+                tint[3] = .30 * (1. - std::abs(i) / 7.);
+                fill(x - gap / 2., center + 2 * i - 1., 1., 2., tint);
+            }
+        }
+        save();
+        translate(x, center - 12.);
+        op({"fill-path", item.icon, ink()});
+        restore();
+        if (!item.iconOnly) {
+            centeredText(item.label, x + 33., center, font, "demibold", false);
+        } else if (item.action == "settings" && update) {
+            op({"ellipse", dark ? QJsonArray{.95, .68, .21, 1} : QJsonArray{.5, .34, 0., 1}, x + 24.,
+                center - 17., 7., 7.});
+        }
+        x += item.width + gap;
+    }
 }
 double NativeHud::footerCaptionTop() const {
     return desktopPlayerTop() - 17. - 10 * (textScale() - 1);

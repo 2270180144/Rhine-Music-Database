@@ -363,7 +363,21 @@ Item {
                         }
                     }
                 }
+                Loader {
+                    anchors.fill: parent
+                    active: hitItem.modelData.toolbar === true
+                    sourceComponent: Rectangle {
+                        radius: 9
+                        color: rhine.state.dark ? "#ffffff" : "#131c18"
+                        opacity: hitMouse.pressed ? 0.16 : hitMouse.containsMouse ? 0.09 : 0
+                        Behavior on opacity {
+                            enabled: !rhine.state.reduced
+                            NumberAnimation { duration: 100 }
+                        }
+                    }
+                }
                 MouseArea {
+                    id: hitMouse
                     anchors.fill: parent
                     enabled: !hitItem.radioOption
                     hoverEnabled: true

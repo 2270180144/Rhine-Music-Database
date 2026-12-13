@@ -9673,6 +9673,7 @@ bool checkArchiveHudAtlas() {
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
 static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     MusicLibrary music(&host, content);
+    music.provider = music.api.provider = "netease";
     for (bool portrait : {false, true}) {
         for (QString theme : {"light", "dark", "glass"}) {
             NativeHud hud(&host, &glyphs, &music, {});
@@ -9686,6 +9687,70 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
             draw();
             const auto entry = getHit(hud.hits, "tuning");
             const auto preferences = getHit(hud.hits, "settings");
+            if (!portrait) {
+                QStringList actions;
+                double right = 0., gap = -1.;
+                for (const auto &value : hud.hits) {
+                    const auto button = value.toObject();
+                    if (!button["toolbar"].toBool()) {
+                        continue;
+                    }
+                    const double left = button["x"].toDouble();
+                    if (actions.size() == 1) {
+                        gap = left - right;
+                    }
+                    if (button["label"].toString().isEmpty() || button["height"].toDouble() < 44. ||
+                        button["width"].toDouble() < 44. ||
+                        (!actions.isEmpty() && (gap < 0. || std::abs(left - right - gap) > .01))) {
+                        qCritical() << "Toolbar spacing" << button << right << gap;
+                        return false;
+                    }
+                    right = left + button["width"].toDouble();
+                    actions.append(button["action"].toString());
+                }
+                QStringList expected{"discover", "saved"};
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+                expected.append("tuning");
+#endif
+                expected.append({"search", "settings"});
+                if (actions != expected) {
+                    qCritical() << "Toolbar order" << actions;
+                    return false;
+                }
+                const auto path = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+                if (!path.isEmpty()) {
+                    QDir().mkpath(path);
+                    QImage image(1440, 160, QImage::Format_ARGB32_Premultiplied);
+                    image.fill(theme == "light"   ? QColor("#f1f0e7")
+                               : theme == "glass" ? QColor("#25364a")
+                                                  : QColor("#131c18"));
+                    QPainter painter(&image);
+                    painter.scale(2, 2);
+                    painter.translate(-1200., -105.);
+                    glyphs.commands(painter, hud.commands, [&host](QString key) { return host.image(key); });
+                    painter.end();
+                    image.save(path + "/toolbar-" + theme + ".png");
+                }
+                host.preferenceChanged("text-scale", "130");
+                draw();
+                const auto saved = getHit(hud.hits, "saved");
+                bool measured = false;
+                for (const auto &command : hud.commands) {
+                    const auto op = command.toArray();
+                    if (op.first() == "text" && op.at(1) == saved["label"]) {
+                        const double advance =
+                            glyphs.widthAtSize(op.at(1).toString(), op.at(4).toDouble(), op.at(5).toString());
+                        const double icon = getHit(hud.hits, "search")["width"].toDouble();
+                        measured = std::abs(saved["width"].toDouble() - icon - 9. - advance) < .01;
+                    }
+                }
+                host.preferenceChanged("text-scale", "100");
+                draw();
+                if (!measured) {
+                    qCritical() << "Toolbar label scale mismatch";
+                    return false;
+                }
+            }
             hud.openModal("settings");
             draw();
             if (hasAction(hud.hits, "settings:category:tuning") || hasAction(hud.hits, "expand:dsp-eq") ||
@@ -11125,10 +11190,11 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
                 const auto maskStart = maskCommand.at(2).toDouble();
                 const auto maskEnd = maskStart + maskCommand.at(3).toDouble();
                 const auto discoverLeft = getHit(hud.hits, "discover")["x"].toDouble() + 10;
-                const auto expectedEnd = discoverLeft;
+                // 遮罩从右侧资料区起点完全覆盖，工具栏根据内容宽度右对齐。
+                const auto expectedEnd = 1920. - 789.;
                 // 默认回归检查遮罩职责，不冻结渐变宽度、采样像素或渲染器的透明度舍入。
-                const auto placed =
-                    maskStart >= 0 && maskStart < maskEnd && std::abs(maskEnd - expectedEnd) <= 0.01;
+                const auto placed = maskStart >= 0 && maskStart < maskEnd &&
+                                    std::abs(maskEnd - expectedEnd) <= 0.01 && maskEnd <= discoverLeft;
                 const auto color = maskCommand.at(1).toArray();
                 const auto valid = color.size() >= 4 && color.at(3).toDouble() == 1 &&
                                    maskCommand.at(4).toDouble() >= maskEnd &&
