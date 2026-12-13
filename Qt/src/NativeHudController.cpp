@@ -2517,7 +2517,9 @@ void NativeHud::doubleClickArchiveDisc(int index) {
 void NativeHud::scrollArchiveTracks(int step) {
     if (step != 0) {
         const auto action = m_responsive.compact() ? MusicLibrary::TrackAction::Preview : m_wheelAction;
-        m_music->selectArchiveTrack(qint64(m_music->archiveTrackIndex()) + step, action, true);
+        const qint64 next = qint64(m_music->archiveTrackIndex()) + step;
+        const bool cyclic = !trackListMode;
+        m_music->selectArchiveTrack(cyclic ? next : std::max<qint64>(0, next), action, cyclic);
     }
 }
 

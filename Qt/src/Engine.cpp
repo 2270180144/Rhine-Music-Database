@@ -2224,7 +2224,8 @@ void Engine::advanceArchiveInput(qint64 now) {
         cancelArchiveInput();
         const int count = int(music.libraryItems().size());
         if (count > 0 && offset != 0) {
-            if (!music.archiveTrackHasMore() || track + offset < count) {
+            const bool clamped = app->hud.trackListMode && std::clamp(track + offset, 0, count - 1) == track;
+            if (!clamped && (!music.archiveTrackHasMore() || track + offset < count)) {
                 scene.setArchiveCommitOffset(0, offset);
                 m_archiveDirty = true;
             }
@@ -2499,6 +2500,9 @@ bool Engine::routeArchiveWheel(QPointF point, QPointF pixel, QPoint angle, Qt::S
             app->hud.scrollArchiveTracks(step);
             if (before != music.archiveTrackIndex()) {
                 scene.recordArchiveScroll(step, now);
+            } else {
+                // 到达列表边界未发生翻页时清零余量，避免反向回拉还要先抵消越界死区。
+                m_archiveWheelDistance = 0;
             }
             m_archiveWheelTrack = music.archiveTrackIndex();
             m_archiveWheelColumn = music.archiveColumnPosition();
@@ -3848,6 +3852,12 @@ int Engine::selfTest() {
         wheelInput(1200., 500., -42., 0.);
         pointer("pointermove", 1200., 520.);
         held = held && music.archiveTrackIndex() == track + 1;
+        // 滑到列表末尾后继续向下滑不再跳回列表头。
+        wheelInput(1200., 500., -(ArchiveTrackDragPitch + 4.), 0.);
+        held = held && music.archiveTrackIndex() == track + 1;
+        wheelInput(1200., 500., ArchiveTrackDragPitch + 4., 0.);
+        held = held && music.archiveTrackIndex() == track;
+        // 滑到列表顶部后继续向上滑不再跳回列表尾。
         wheelInput(1200., 500., ArchiveTrackDragPitch + 4., 0.);
         held = held && music.archiveTrackIndex() == track;
         app->hud.trackListMode = false;
