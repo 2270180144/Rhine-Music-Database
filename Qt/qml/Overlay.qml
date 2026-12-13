@@ -235,8 +235,10 @@ Item {
         acceptedButtons: Qt.AllButtons
         cursorShape: Qt.ArrowCursor
         onEntered: {
-            rhine.pointer("pointercancel", 0, 0);
-            rhine.pointer("pointerleave", 0, 0);
+            if (!inputLayer.pressed) {
+                rhine.pointer("pointercancel", 0, 0);
+                rhine.pointer("pointerleave", 0, 0);
+            }
         }
         onPressed: inputLayer.forceActiveFocus()
         onWheel: function (wheel) {

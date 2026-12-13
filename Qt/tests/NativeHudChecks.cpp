@@ -7311,6 +7311,52 @@ bool checkPortraitQuality(const QString &root, Glyphs &glyphs, const QJsonObject
     return !hasAction(hud.hits, "quality:open");
 }
 
+bool checkPlayerBarDragPreservesFocus(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    NativeScene scene(root);
+    scene.review("archive");
+    NativeApplication app(&host, &glyphs, &scene, content);
+    scene.clearArchiveColumns();
+    const auto track = MusicData::item("song", "1", "Drag Guard Track", {}, "netease");
+    app.music.lists[0] = {track, MusicData::item("song", "2", "Drag Guard Track 2", {}, "netease")};
+    app.music.player.current = track;
+    scene.resize(1920, 1080);
+    app.step(50., 1920.);
+    if (scene.mode() != "archive" || !app.hud.playerBounds || app.hud.playerBounds->isEmpty()) {
+        qCritical() << "Player-bar drag regression requires archive mode with visible playerBounds";
+        return false;
+    }
+    const auto pb = *app.hud.playerBounds;
+
+    // 从场景内按下并拖动经过底部播放条，拖动状态必须保持不中断（#136）。
+    app.pointer("pointerdown", 960., 500.);
+    app.pointer("pointermove", 860., 620.);
+    app.step(50.05, 1920.);
+    if (app.hud.frame["pointerCursor"].toString() != "grabbing") {
+        qCritical() << "Archive scene drag did not enter grabbing state before crossing player bar";
+        return false;
+    }
+    app.pointer("pointermove", pb.center().x(), pb.center().y());
+    app.step(50.10, 1920.);
+    if (app.hud.frame["pointerCursor"].toString() != "grabbing") {
+        qCritical() << "Moving pointer onto player bar cancelled active archive drag (#136)";
+        return false;
+    }
+    app.pointer("pointerup", pb.center().x(), pb.center().y());
+    app.step(50.15, 1920.);
+
+    // 直接在播放条留白上按下再拖出，仍必须被隔离，不能启动底层场景拖动。
+    app.pointer("pointerdown", pb.center().x(), pb.center().y());
+    app.pointer("pointermove", 760., 500.);
+    app.step(50.20, 1920.);
+    if (app.hud.frame["pointerCursor"].toString() == "grabbing") {
+        qCritical() << "Pressing on player bar started an underlying archive drag";
+        return false;
+    }
+    app.pointer("pointerup", 760., 500.);
+    return true;
+}
+
 bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     Host host(root, true);
     const SearchProviderFixture providers(
@@ -7766,7 +7812,7 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
     if (!waitFor([&] { return !music.searchLoading; }) || !checkPortraitCollection(album, last, 15.)) {
         return false;
     }
-    return true;
+    return checkPlayerBarDragPreservesFocus(root, glyphs, content);
 }
 
 

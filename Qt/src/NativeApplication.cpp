@@ -515,9 +515,12 @@ void NativeApplication::pointer(QString type, double x, double y) {
     // 的命中判定——增量值恰好落进播放栏矩形时平移会被误判吞掉。viewer 打开时
     // NativeScene::pointer 会把它直接转发给 NativeViewer。
     const bool positional = type != "pan";
-    // 播放栏覆盖场景；在原生分发边界也隔离留白，防止后端调用穿透或残留拖动。
-    if (positional && ((hud.playerBounds && hud.playerBounds->contains(x, y)) ||
-                       (hud.playerOverflowBounds && hud.playerOverflowBounds->contains(x, y)))) {
+    const bool activeDrag = (m_dragging || m_railDrag != 0) && (type == "pointermove" || type == "pointerup");
+    // 播放栏覆盖场景；在原生分发边界隔离留白，防止后端调用穿透，
+    // 但已从场景或滚动条开始的拖动经过播放栏时不能被中途打断（#136）。
+    if (positional && !activeDrag &&
+        ((hud.playerBounds && hud.playerBounds->contains(x, y)) ||
+         (hud.playerOverflowBounds && hud.playerOverflowBounds->contains(x, y)))) {
         m_dragging = false;
         m_moved = false;
         m_scene->pointer("pointercancel", 0, 0);
@@ -627,6 +630,10 @@ void NativeApplication::pointer(QString type, double x, double y) {
             }
         }
         return;
+    }
+    if (type == "pointercancel") {
+        m_dragging = false;
+        m_moved = false;
     }
     m_scene->pointer(type, x, y);
 }
