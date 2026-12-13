@@ -1437,6 +1437,13 @@ void NativeHud::restoreSettingsDefaults() {
     }
     const auto context = settingsContext();
     for (const auto &descriptor : SettingsSchema::descriptors()) {
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+        // 均衡器先恢复关闭，仍需清空被隐藏的自定义频段。
+        if (descriptor.id.startsWith("dsp-band-")) {
+            m_host->setPreference(descriptor.binding.preferenceKey, descriptor.defaultValue);
+            continue;
+        }
+#endif
         if (descriptor.kind == SettingsSchema::SettingKind::Action ||
             descriptor.kind == SettingsSchema::SettingKind::Link ||
             descriptor.kind == SettingsSchema::SettingKind::Custom ||

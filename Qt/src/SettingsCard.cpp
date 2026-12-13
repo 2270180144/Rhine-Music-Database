@@ -226,8 +226,7 @@ void drawRow(const RowLayout &layout, const RowModel &row, int index, const Colo
                     muted);
         canvas.text(rowTitle(row), titleLeft, rect.top() + scaled(25, scale), RowTitleTextSize,
                     "demibold", -0.01, ink);
-        const auto &hint =
-            row.descriptor->showDescription ? row.descriptor->description : row.descriptor->restartHint;
+        const auto hint = row.descriptor->compactNote();
         if (!hint.isEmpty()) {
             canvas.text(hint, titleLeft, rect.top() + scaled(47, scale), RowHintTextSize, "regular", 0.03,
                         muted);

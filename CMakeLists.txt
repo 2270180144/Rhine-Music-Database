@@ -742,17 +742,20 @@ if(WIN32)
     target_link_libraries(${RHINE_SYSTEM_CORE} PRIVATE RhineWindowsTransition)
 endif()
 if(APPLE)
+    include(cmake/AppleDsp.cmake)
     target_sources(RhineCore PRIVATE Qt/src/UiSoundOutputApple.mm Qt/src/UiSoundOutputApple.h
                                      Qt/src/AppleHudGlass.mm Qt/src/AppleHudGlass.h)
     target_link_libraries(RhineCore PRIVATE "-framework AVFAudio" "-framework QuartzCore")
     target_compile_options(RhineCore PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
     add_library(
         RhineApplePlayback STATIC
-        Qt/src/AppleAudioPlayer.mm Qt/src/AppleTransitionPlan.mm Qt/src/TransitionPcm.cpp
+        Qt/src/AppleAudioPlayer.mm Qt/src/AppleDsp.mm Qt/src/AppleTransitionPlan.mm Qt/src/TransitionPcm.cpp
         Qt/src/AppleTransitionMedia.cpp Qt/src/AppleTransitionAudio.mm)
     target_link_libraries(
         RhineApplePlayback
-        PRIVATE Qt6::Core
+        PRIVATE RhineDsp
+                "-framework MediaToolbox"
+                Qt6::Core
                 Qt6::Network
                 Qt6::Multimedia
                 "-framework AVFoundation"
@@ -863,11 +866,31 @@ if(APPLE
         VERBATIM)
 endif()
 qt_finalize_executable(RhineMusicDatabase)
-# 桌面回归包含子进程和桌面路径，移动端只构建正式应用。
+# 模拟器可单独构建静音回归，真机归档不包含测试程序。
+if(APPLE AND (NOT IOS OR CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator"))
+    add_executable(RhineAppleDspRegression Qt/tests/AppleDspChecks.mm)
+    target_link_libraries(RhineAppleDspRegression PRIVATE Qt6::Core RhineApplePlayback)
+    target_compile_options(RhineAppleDspRegression PRIVATE -fobjc-arc)
+    if(IOS)
+        # 模拟器回归只用 AVFoundation，避免导入桌面或真机 FFmpeg 插件。
+        set_target_properties(RhineAppleDspRegression PROPERTIES
+                              MACOSX_BUNDLE_GUI_IDENTIFIER "org.rhine.tests.AppleDsp"
+                              XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "org.rhine.tests.AppleDsp")
+        qt_import_plugins(RhineAppleDspRegression EXCLUDE Qt6::QFFmpegMediaPlugin)
+    endif()
+    set_target_properties(RhineAppleDspRegression PROPERTIES XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC YES)
+endif()
+# 其余回归依赖桌面路径。
 if(RHINE_MOBILE_PLATFORM)
     return()
 endif()
 enable_testing()
+if(APPLE)
+    add_executable(RhineDspRegression Qt/tests/DspChecks.cpp)
+    target_link_libraries(RhineDspRegression PRIVATE RhineDsp)
+    add_test(NAME qt_dsp_regression COMMAND RhineDspRegression)
+    add_test(NAME qt_apple_dsp_regression COMMAND RhineAppleDspRegression)
+endif()
 qt_add_executable(
     RhinePlatformRegression
     Qt/tests/PlatformRegression.cpp
@@ -1349,9 +1372,11 @@ if(RHINE_FFX_VK_AVAILABLE AND TARGET Qt6::GuiPrivate)
     endif()
 endif()
 
-if(WIN32)
+if(WIN32 OR APPLE)
     target_sources(RhineAudioStreamRegression PRIVATE Qt/src/AppStorage.cpp)
     target_sources(RhineAudioOutputRegression PRIVATE Qt/src/AppStorage.cpp)
+endif()
+if(WIN32)
     target_include_directories(RhineAudioPlaybackRegression PRIVATE Qt/src)
     target_link_libraries(RhineAudioPlaybackRegression PRIVATE RhineAudioOutput)
 endif()

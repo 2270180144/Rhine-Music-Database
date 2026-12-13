@@ -1,4 +1,5 @@
 #include "AppleAudioPlayer.h"
+#include "AppleDsp.h"
 #include "AppleTransitionAudio.h"
 #include "PlatformFeatures.h"
 
@@ -17,6 +18,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <optional>
 
 #if !__has_feature(objc_arc)
 #error "AppleAudioPlayer 的异步会话必须启用 Objective-C ARC"
@@ -92,6 +94,8 @@ void observeTrackFormat(AVAsset *asset, std::shared_ptr<AudioTrackFormat> format
 
 struct AppleAudioPlayer::Session {
     AVPlayerItem *item = nil;
+    std::optional<RhineDspConfig> pendingDsp;
+    std::shared_ptr<AppleDspStats> dspStats;
     AVPlayer *player = nil;
     std::shared_ptr<const AppleTransitionAudio> transitionAudio;
     CMTime localEnd = kCMTimeInvalid;
@@ -137,7 +141,12 @@ AppleAudioPlayer::AppleAudioPlayer() : session(std::make_unique<Session>()) {
 /** 保留来源选择的码流与 URL 编码，由 AVFoundation 负责解码、缓冲和系统输出。 */
 std::unique_ptr<AppleAudioPlayer>
 AppleAudioPlayer::open(const QUrl &url, std::shared_ptr<const AppleTransitionAudio> transitionAudio,
-                       const QString &userAgent) {
+                       const QString &userAgent, const RhineDspConfig *dsp) {
+    // 拼接变速片段的 AVComposition 安装 Tap 后可能只准备而不消费音频。
+    // 调用方收到拒绝后使用原速交叠，保留 DSP 和播放时钟。
+    if (dsp && transitionAudio) {
+        return {};
+    }
     NSURL *assetUrl = [NSURL URLWithString:QString::fromLatin1(url.toEncoded()).toNSString()];
     if (!assetUrl) {
         return {};
@@ -155,6 +164,10 @@ AppleAudioPlayer::open(const QUrl &url, std::shared_ptr<const AppleTransitionAud
                                             : [AVURLAsset URLAssetWithURL:assetUrl options:options];
     AVAsset *asset = state.transitionAudio ? state.transitionAudio->asset() : source;
     state.item = [AVPlayerItem playerItemWithAsset:asset];
+    if (dsp) {
+        state.dspStats = std::make_shared<AppleDspStats>();
+        state.pendingDsp = *dsp;
+    }
     state.isRemote = !url.isLocalFile();
     state.localEnd = localFlacEnd(url);
     if (CMTIME_IS_NUMERIC(state.localEnd)) {
@@ -207,6 +220,17 @@ AppleAudioPlayer::Status AppleAudioPlayer::status() const {
     }
     if (session->item.status != AVPlayerItemStatusReadyToPlay) {
         return Status::Loading;
+    }
+    // 就绪后使用实际播放项目的音轨，避免同步加载远程资源。
+    if (session->pendingDsp) {
+        for (AVPlayerItemTrack *track in session->item.tracks) {
+            if (track.enabled && [track.assetTrack.mediaType isEqualToString:AVMediaTypeAudio]) {
+                session->item.audioMix =
+                    appleDspMix(track.assetTrack, *session->pendingDsp, session->dspStats);
+                break;
+            }
+        }
+        session->pendingDsp.reset();
     }
     if (session->isRemote && !session->transitionAudio && !session->initialAnchorApplied) {
         if (!session->readyClock.isValid()) {
@@ -478,6 +502,9 @@ QJsonObject AppleAudioPlayer::diagnosticState() const {
         {"sourceSampleRateHz", format.sampleRateHz.load()},
         {"sourceChannels", format.channels.load()},
         {"sourceCodecFourCC", double(format.codec.load())},
+        {"dspRequested", bool(session->dspStats)},
+        {"dspRateHz", session->dspStats ? session->dspStats->rate.load() : 0},
+        {"dspFrames", session->dspStats ? double(session->dspStats->frames.load()) : 0.0},
         {"nativeBufferedMs", double(bufferedMs)},
         {"nativeErrorCode", double(error.code)},
         {"nativePlayingRate", double(session->player.rate)},

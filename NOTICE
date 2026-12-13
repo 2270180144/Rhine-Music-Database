@@ -208,3 +208,31 @@ Crashpad 使用 getsentry/crashpad 的 CMake 分支，锁定提交见 scripts/cr
 来源：https://github.com/rust-minidump/rust-minidump 和 https://github.com/mozilla/dump_syms 。
 工具发布归档及校验值锁定于 scripts/crash-tools.json，许可证随包保留在 crash-tools/licenses
 （macOS 为 Contents/Resources/CrashDiagnostics-Licenses）。
+
+### Flick
+
+Apple 音频 DSP 使用 https://github.com/moss-apps/Flick 提交
+c6cb115fcff04cad98e45165a8b9cb27aec9bb60 的 rust/src/audio 下的
+equalizer.rs、crossfeed.rs、fx.rs、dynamics.rs。代码保留在 vendor/flick，补充跳转时清空历史状态的接口。
+
+MIT License
+
+Copyright (c) 2026 Flick Player Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

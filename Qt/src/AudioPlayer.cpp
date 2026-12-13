@@ -26,6 +26,7 @@
 #include <QNetworkReply>
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
 #include "AppleAudioPlayer.h"
+#include "AppleDspSettings.h"
 #elif defined(Q_OS_WIN)
 #include "WindowsTransitionPlayer.h"
 #include <qt_windows.h>
@@ -1665,8 +1666,10 @@ bool AudioPlayer::startApplePlayback(const QUrl &source, bool paused, CacheOptio
 #else
     const auto effectiveSource =
         startAppleCachedSession(source, cacheOptions, mediaProvider, false, cacheSession, cacheProxyToken);
+    const auto dsp = AppleDspSettings::read(AppStorage::settings());
     applePlayer = NativeTransitionPlayer::open(effectiveSource, {},
-                                               ProviderRegistry::instance().mediaUserAgent(mediaProvider));
+                                               ProviderRegistry::instance().mediaUserAgent(mediaProvider),
+                                               dsp ? &*dsp : nullptr);
 #endif
     if (!applePlayer) {
         return false;
@@ -1948,6 +1951,15 @@ void AudioPlayer::advanceAppleTransition() {
         if (leadMs <= preloadLeadMs) {
             const auto &file = transition.analysis->incomingFile;
             QUrl url = file ? QUrl::fromLocalFile(*file) : transition.source;
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+            const auto dsp = AppleDspSettings::read(AppStorage::settings());
+            if (dsp && transition.analysis->preparedAudio && !transition.rejectedPreparedAudio) {
+                transition.rejectedPreparedAudio = true;
+                resetAppleTransitionSchedule();
+                diagnose("transition-tempo-fallback");
+                return;
+            }
+#endif
             const auto prepared =
                 transition.rejectedPreparedAudio ? nullptr : transition.analysis->preparedAudio;
 #ifdef Q_OS_WIN
@@ -1993,7 +2005,8 @@ void AudioPlayer::advanceAppleTransition() {
                 transition.incomingCachePin = std::move(transition.cacheOptions.pin);
             }
             transition.incoming = NativeTransitionPlayer::open(
-                url, prepared, ProviderRegistry::instance().mediaUserAgent(transition.provider));
+                url, prepared, ProviderRegistry::instance().mediaUserAgent(transition.provider),
+                dsp ? &*dsp : nullptr);
 #endif
             if (!transition.incoming) {
                 cancelAppleTransition();

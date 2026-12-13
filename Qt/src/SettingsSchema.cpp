@@ -2,6 +2,9 @@
 #include "ArchiveKeyboard.h"
 #include "GraphicsBackend.h"
 #include "Host.h"
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+#include "AppleDspSettings.h"
+#endif
 #include "MusicLibrary.h"
 #include "MusicPlayer.h"
 #include "PlatformFeatures.h"
@@ -785,6 +788,73 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultValue = Off,
              .choices = alternativeChoices(),
              .visible = alternativeVisible});
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+        int dspOrder = 160;
+        const auto dspChoice = [&](const QString &key, const QString &title, const QString &zh,
+                                   const QString &description, QVector<SettingChoice> choices = {}) {
+            const bool toggle = choices.isEmpty();
+            add({.id = key,
+                 .section = SectionId::Audio,
+                 .kind = SettingKind::Choice,
+                 .binding = {.kind = BindingKind::Preference,
+                             .preferenceKey = key,
+                             .action = key,
+                             .actionPrefix = "setting:" + key + ":"},
+                 .storage = toggle ? StorageType::OnOff : StorageType::Enum,
+                 .order = dspOrder++,
+                 .titleEn = title,
+                 .titleZh = zh,
+                 .description = description,
+                 .showDescription = true,
+                 .restartHint = QStringLiteral("下次载入音轨生效"),
+                 .defaultValue = Off,
+                 .choices = toggle ? onOffChoices() : std::move(choices)});
+        };
+        dspChoice("dsp-eq", "EQUALIZER", "均衡器", "突出低音或人声，也可逐段调整音色。",
+                  {{Off, "关闭"}, {"bass", "低频增强"}, {"voice", "人声突出"}, {"custom", "自定义十段"}});
+        const auto dspGain = [&](const QString &key, const QString &title, const QString &zh,
+                                 const QString &description, bool band) {
+            add({.id = key,
+                 .section = SectionId::Audio,
+                 .kind = SettingKind::Stepper,
+                 .binding = {.kind = BindingKind::Preference, .preferenceKey = key,
+                             .actionPrefix = "setting:" + key + ":"},
+                 .storage = StorageType::Integer,
+                 .order = dspOrder++,
+                 .titleEn = title,
+                 .titleZh = zh,
+                 .description = description,
+                 .showDescription = true,
+                 .restartHint = QStringLiteral("下次载入音轨生效"),
+                 .defaultValue = "0",
+                 .minimum = -12,
+                 .maximum = band ? 12 : 6,
+                 .step = 1,
+                 .visible = band ? +[](const SettingsContext &context) {
+                     return context.host && context.host->preference("dsp-eq") == "custom";
+                 } : nullptr,
+                 .label = [](const SettingsContext &, const SettingsValue &value) {
+                     return QString::number(value.integer) + " dB";
+                 }});
+        };
+        constexpr std::array bandDescriptions{"调整超低音的下潜感。",   "调整底鼓和贝斯的力度。",
+                                              "调整低音的饱满度。",     "调整人声和乐器的厚度。",
+                                              "调整中低频的温暖感。",   "调整人声的突出程度。",
+                                              "调整人声咬字的清晰度。", "调整吉他拨弦的锐利感。",
+                                              "调整齿音和镲片的亮度。", "调整高频的空气感。"};
+        static_assert(bandDescriptions.size() == AppleDspSettings::frequencies.size());
+        for (size_t i = 0; i < bandDescriptions.size(); ++i) {
+            const int hz = AppleDspSettings::frequencies[i];
+            dspGain(AppleDspSettings::bandKey(hz), "EQ BAND", QString::number(hz) + " Hz",
+                    bandDescriptions[i], true);
+        }
+        dspGain("dsp-gain", "PREAMP", "前级增益（正增益自动限幅）", "整体调高或调低音量。", false);
+        dspChoice("dsp-crossfeed", "CROSSFEED", "耳机串馈", "左右耳混入少量对侧声音，减轻左右分离感。");
+        dspChoice("dsp-space", "STEREO FX", "立体声音效", "拓宽左右声场，或加入房间混响。",
+                  {{Off, "关闭"}, {"wide", "加宽"}, {"room", "房间混响"}});
+        dspChoice("dsp-compressor", "COMPRESSOR", "动态压缩", "压低较响的片段，缩小强弱差距。");
+        dspChoice("dsp-limiter", "LIMITER", "限幅器", "抑制突发音量峰值，减少破音。");
+#endif
         add({.id = "official-player",
              .section = SectionId::Preferences,
              .kind = SettingKind::Choice,

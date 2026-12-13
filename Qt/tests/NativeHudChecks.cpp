@@ -169,6 +169,23 @@ bool checkSettingsSchema() {
     audio.append("audio-exclusive");
 #endif
     audio.append("alternative");
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+    audio.append({"dsp-eq", "dsp-band-32", "dsp-band-64", "dsp-band-125", "dsp-band-250", "dsp-band-500",
+                  "dsp-band-1000", "dsp-band-2000", "dsp-band-4000", "dsp-band-8000", "dsp-band-16000",
+                  "dsp-gain", "dsp-crossfeed", "dsp-space", "dsp-compressor", "dsp-limiter"});
+    for (const auto &key : audio) {
+        if (!key.startsWith("dsp-")) {
+            continue;
+        }
+        const auto *setting = SettingsSchema::find(key);
+        if (!setting || !setting->showDescription || setting->description.trimmed().isEmpty() ||
+            setting->restartHint.isEmpty() || !setting->compactNote().contains(setting->description) ||
+            !setting->compactNote().contains(setting->restartHint)) {
+            qCritical() << "DSP setting missing effect description or activation hint" << key;
+            return false;
+        }
+    }
+#endif
     QStringList preferences{"theme", "case-appearance", "text-scale", "archive-mask", "play-button-style"};
 #ifdef Q_OS_WIN
     preferences.append("taskbar-title");
@@ -1788,7 +1805,24 @@ bool checkSupersamplingSettings(Host &host, Glyphs &glyphs, const QJsonObject &c
         return false;
     }
     host.setPreference("debug-mode", "on");
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+    hud.action("setting:dsp-eq:custom");
+    hud.action("setting:dsp-band-32:6");
+    hud.action("setting:dsp-band-16000:-4");
+    if (host.preference("dsp-eq") != "custom" || host.preference("dsp-band-32") != "6" ||
+        host.preference("dsp-band-16000") != "-4") {
+        qCritical() << "自定义均衡器必须保存低频和高频增益";
+        return false;
+    }
+#endif
     hud.action("settings:restore-defaults");
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+    if (host.preference("dsp-eq") != "off" || host.preference("dsp-band-32") != "0" ||
+        host.preference("dsp-band-16000") != "0") {
+        qCritical() << "恢复默认设置后必须清空自定义均衡器";
+        return false;
+    }
+#endif
     if (host.preference("case-appearance") != "classic" ||
         !SettingsSchema::enabled(*themeSetting, transparentThemeContext) || hud.themeMode != "system") {
         qCritical() << "恢复默认设置后必须切回莱茵主题并解锁界面配色";

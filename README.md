@@ -94,6 +94,8 @@ iOS / iPadOS 需要使用自签工具安装，推荐使用 [iloader](https://git
 
 Linux 和 Windows 默认使用 FFmpeg 音频后端。Windows 设置 `QT_MEDIA_BACKEND=windows` 可临时使用原生后端。macOS 和 iOS / iPadOS 使用 AVPlayer 音频后端。
 
+Apple 平台可在设置的播放页调整均衡器、前级增益、耳机串馈、立体声音效、动态压缩和限幅。音效默认关闭，修改在下次载入音轨时生效。启用音效后，需要变速对拍的过渡改用原速淡入淡出。仅处理单声道或双声道 Float32 音频，无法取得可处理音轨时保持原声。
+
 
 
 ## 功能列表
@@ -192,7 +194,7 @@ npm run share
 **平台产物：**
 
 - **Windows x64：** Inno Setup 安装程序（`.exe`），支持 D3D12 / FidelityFX FSR3。
-- **macOS：** 使用 Xcode 工具链构建与打包。
+- **macOS：** 使用 Xcode 工具链构建与打包。Apple 音频处理依赖稳定版 Rust（rustup），macOS 需要宿主目标，iOS 真机运行 `rustup target add aarch64-apple-ios`，Apple Silicon 模拟器运行 `rustup target add aarch64-apple-ios-sim`。
 - **Linux x86_64：** AppImage，默认采用 DwarFS 压缩；另支持 NixOS 原生构建（`nix-build`）。
 - **iOS / iPadOS：** `npm run build:ios`，生成待签名的 IPA。
 

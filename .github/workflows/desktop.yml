@@ -385,6 +385,9 @@ jobs:
         with:
           path: generated/dxc
           key: dxc-win-${{ steps.dxc.outputs.rev }}-${{ steps.dxc.outputs.tools }}-${{ steps.dxc.outputs.signature }}
+      - name: Prepare Apple DSP compiler
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin
       - name: Build and deploy
         # 发布产物默认 core-only；先显式构建 full 仅用于完整回归。
         run: npm run build -- --plugins=full
@@ -506,6 +509,8 @@ jobs:
           console.log('RHINE_NODE_BINARY=' + process.execPath);
           console.log('RHINE_NODE_LICENSE=' + license);
           JS
+      - name: Prepare iOS DSP compiler
+        run: rustup target add aarch64-apple-ios
       - name: Build and audit unsigned IPA
         run: npm run build:ios
         env:

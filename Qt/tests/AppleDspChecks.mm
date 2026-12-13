@@ -1,0 +1,160 @@
+#include "../src/AppleAudioPlayer.h"
+#include "../src/AppleDsp.h"
+#include "../src/AppleDspSettings.h"
+#include "../src/AppleTransitionAudio.h"
+#include "../src/AppleTransitionPlan.h"
+#include "TransitionTestTrack.h"
+
+#import <AVFoundation/AVFoundation.h>
+
+#include <QCoreApplication>
+#include <QDebug>
+#include <QElapsedTimer>
+#include <QJsonObject>
+#include <QTemporaryDir>
+#include <vector>
+#include <QUrl>
+
+namespace {
+double readPeak(AVAsset *asset, AVAssetTrack *track, AVAudioMix *mix) {
+    NSError *error = nil;
+    auto *reader = [[AVAssetReader alloc] initWithAsset:asset error:&error];
+    NSDictionary *settings = @{
+        AVFormatIDKey : @(kAudioFormatLinearPCM),
+        AVLinearPCMIsFloatKey : @YES,
+        AVLinearPCMBitDepthKey : @32,
+        AVLinearPCMIsNonInterleaved : @NO
+    };
+    auto *output = [AVAssetReaderAudioMixOutput assetReaderAudioMixOutputWithAudioTracks:@[ track ]
+                                                                           audioSettings:settings];
+    output.audioMix = mix;
+    [reader addOutput:output];
+    reader.timeRange = CMTimeRangeMake(kCMTimeZero, CMTimeMake(1, 1));
+    if (![reader startReading]) {
+        return 0;
+    }
+    double peak = 0;
+    while (CMSampleBufferRef sample = [output copyNextSampleBuffer]) {
+        auto block = CMSampleBufferGetDataBuffer(sample);
+        const size_t bytes = block ? CMBlockBufferGetDataLength(block) : 0;
+        std::vector<float> pcm(bytes / sizeof(float));
+        if (bytes && bytes % sizeof(float) == 0 &&
+            CMBlockBufferCopyDataBytes(block, 0, bytes, pcm.data()) == noErr) {
+            for (float value : pcm) {
+                peak = std::max(peak, std::abs(double(value)));
+            }
+        }
+        CFRelease(sample);
+    }
+    return reader.status == AVAssetReaderStatusCompleted ? peak : 0;
+}
+
+// 用真实 Cocoa 事件循环推进 AVPlayer，不依赖可听音量或外部曲库。
+template <typename Predicate> bool waitFor(Predicate done) {
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < 8000) {
+        if (done()) {
+            return true;
+        }
+        QCoreApplication::processEvents();
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    }
+    return false;
+}
+
+bool checkPlayback(const QUrl &url, const RhineDspConfig &config) {
+    auto current = AppleAudioPlayer::open(url, {}, {}, &config);
+    auto incoming = AppleAudioPlayer::open(url, {}, {}, &config);
+    if (!current || !incoming) {
+        return false;
+    }
+    current->setVolume(0);
+    incoming->setVolume(0);
+    using Status = AppleAudioPlayer::Status;
+    if (!waitFor([&] { return current->status() == Status::Ready && incoming->status() == Status::Ready; })) {
+        return false;
+    }
+    current->setPaused(false);
+    const auto processed = [](const AppleAudioPlayer &player) {
+        const auto values = player.diagnosticState();
+        return player.position() > 250 && values["dspFrames"].toDouble() > 0 &&
+               values["dspRateHz"].toInt() > 0;
+    };
+    if (!waitFor([&] { return processed(*current); })) {
+        qWarning() << current->diagnosticState();
+        return false;
+    }
+    current->seek(1200);
+    if (!waitFor([&] { return !current->isSeeking() && current->status() == Status::Ready; })) {
+        return false;
+    }
+    current->setPaused(false);
+    if (!waitFor([&] { return current->position() > 1450 && incoming->preroll(); }) ||
+        !waitFor([&] { return incoming->isPrerolled(); })) {
+        return false;
+    }
+    const auto anchor = current->position();
+    if (!incoming->synchronizeWith(*current, anchor + 300, 0) ||
+        !waitFor([&] { return processed(*incoming) && current->position() > anchor + 300; })) {
+        qWarning() << current->diagnosticState() << incoming->diagnosticState();
+        return false;
+    }
+    incoming->completeTransition();
+    return true;
+}
+}
+
+int main(int argc, char **argv) {
+    QCoreApplication application(argc, argv);
+    @autoreleasepool {
+        QTemporaryDir directory;
+        const auto path = directory.filePath("dsp.wav");
+        if (!TransitionTestTrack::writePulseTrack(path, 120)) {
+            return 1;
+        }
+        auto *asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:path.toNSString()] options:nil];
+        auto *track = [asset tracksWithMediaType:AVMediaTypeAudio].firstObject;
+        if (!track) {
+            return 1;
+        }
+        QSettings settings(directory.filePath("audio.ini"), QSettings::IniFormat);
+        if (AppleDspSettings::read(settings)) {
+            return 1;
+        }
+        settings.setValue("panel/dsp-eq", "custom");
+        settings.setValue("panel/dsp-band-32", 2);
+        settings.setValue("panel/dsp-band-16000", -3);
+        settings.setValue("panel/dsp-gain", 6);
+        const auto eq = AppleDspSettings::read(settings);
+        if (!eq || eq->count != 2 || eq->bands[0].hz != 32 || eq->bands[0].db != 2 ||
+            eq->bands[1].hz != 16000 || eq->bands[1].db != -3 || !eq->limiter) {
+            return 1;
+        }
+        settings.setValue("panel/dsp-eq", "off");
+        settings.setValue("panel/dsp-gain", -6);
+        const auto config = AppleDspSettings::read(settings);
+        if (!config || config->count || config->limiter) {
+            return 1;
+        }
+        const auto stats = std::make_shared<AppleDspStats>();
+        const double baseline = readPeak(asset, track, nil);
+        const double processed = readPeak(asset, track, appleDspMix(track, *config, stats));
+        qInfo() << "Tap" << baseline << processed << stats->frames.load();
+        if (baseline <= 0 || std::abs(processed / baseline - 0.501187) > 0.001 || !stats->frames.load()) {
+            return 1;
+        }
+        const auto url = QUrl::fromLocalFile(path);
+        if (!checkPlayback(url, *config)) {
+            return 1;
+        }
+        const std::atomic_bool cancelled = false;
+        const AppleTransitionPlan plan{AppleTransitionPlan::Kind::BeatMatch, 0, 960, 2329, 1.1};
+        const auto prepared = AppleTransitionAudio::render(url, plan, cancelled);
+        if (!prepared || AppleAudioPlayer::open(url, prepared, {}, &*config) ||
+            !AppleAudioPlayer::open(url, prepared)) {
+            return 1;
+        }
+        return 0;
+    }
+}

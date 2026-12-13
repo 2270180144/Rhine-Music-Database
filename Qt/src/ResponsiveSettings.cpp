@@ -37,10 +37,6 @@ bool isNumeric(SettingKind kind) {
     return kind == SettingKind::Slider || kind == SettingKind::Stepper;
 }
 
-QString settingNote(const SettingsSchema::SettingDescriptor &descriptor) {
-    return descriptor.showDescription ? descriptor.description : descriptor.restartHint;
-}
-
 // 声学孔径的投影、外缘和凹槽共用同一中心轴；曲面只占主入口右侧。
 void acousticAperture(ResponsiveHudCanvas &c, const QRectF &face) {
     const double x = face.right() - 80.;
@@ -380,7 +376,7 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
             }
             layout.rowsTop = end;
             for (const auto &row : section.rows) {
-                const auto note = settingNote(*row.descriptor);
+                const auto note = row.descriptor->compactNote();
                 const double noteHeight = note.isEmpty()
                                               ? 0.
                                               : c.wrap(note, Width - 12., 12.).size() * NotePitch + 3.;
@@ -471,7 +467,7 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
                 const double labelTop = y + (touchSize - lineCount * 17.) / 2.;
                 c.paragraph(rowTitle, Left + 6., labelTop, 14., titleWidth,
                             row.enabled ? c.ink : c.muted, "demibold", 2, 17. / 14.);
-                c.paragraph(settingNote(descriptor), Left + 6., y + touchSize, 12., Width - 12., c.muted,
+                c.paragraph(descriptor.compactNote(), Left + 6., y + touchSize, 12., Width - 12., c.muted,
                             "regular", 0, NotePitch / 12.);
                 c.fill({Left + 6., y + height - .7, Width - 6., .7}, c.line);
                 settingsControl(c, row, control, page.focus);

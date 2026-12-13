@@ -88,6 +88,11 @@ QJsonObject PlaybackDiagnostics::numericFields(const QJsonObject &values) {
                             "sourceSampleRateHz",
                             "sourceChannels",
                             "sourceCodecFourCC",
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+                            "dspRequested",
+                            "dspRateHz",
+                            "dspFrames",
+#endif
                             "nativeBufferedMs",
                             "nativeErrorCode",
                             "nativePlayingRate",

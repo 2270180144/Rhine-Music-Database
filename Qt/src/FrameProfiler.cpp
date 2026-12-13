@@ -935,6 +935,17 @@ void FrameProfiler::formatMetrics(bool withDetails) {
                          .arg(audio.value("durationMs").toLongLong())
                          .arg(audio.value("nativeBufferedMs").toLongLong())
                          .arg(audio.value("nativeErrorCode").toLongLong());
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+        if (audio.value("dspRequested").toBool()) {
+            const auto frames = audio.value("dspFrames").toLongLong();
+            const auto dspRate = audio.value("dspRateHz").toInt();
+            if (frames > 0 && dspRate > 0) {
+                m_details += QStringLiteral("\nFlick DSP  %1 Hz · 已处理 %2 帧").arg(dspRate).arg(frames);
+            } else {
+                m_details += QStringLiteral("\nFlick DSP  暂未处理音频");
+            }
+        }
+#endif
         if (audio.value("routeSampleRateHz").toDouble() > 0) {
             m_details += QStringLiteral("\n系统路由  %1 Hz / %2 声道")
                              .arg(audio.value("routeSampleRateHz").toInt())
