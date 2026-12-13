@@ -398,6 +398,7 @@ void NativeHud::openModal(QString kind, bool returning) {
         }
     }
     if (kind == "settings") {
+        m_confirmTuningReset = false;
         if (categorizedSettingsOpen()) {
             m_settingsSearch.clear();
             m_settingsMatches.clear();
@@ -1094,7 +1095,7 @@ void NativeHud::playerAction(const QStringList &parts) {
         // 任务栏那颗按钮按图标显示的播放意图发命令：缓冲时 requested=true、playing=false，
         // 交给 toggle() 会被判成「恢复」，点了没反应。
         if (!player.current.isEmpty()) {
-            player.setPaused(name == "pause");
+            player.setPaused(name == "pause", true);
         }
     } else if (name == "prev" || name == "next") {
         player.next(name == "prev" ? -1 : 1);

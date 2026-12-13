@@ -122,6 +122,7 @@ class Engine : public QObject {
         return host.root;
     }
     Q_INVOKABLE void importLocal(QList<QUrl> urls);
+    Q_INVOKABLE void importImpulse(QUrl url);
     Q_INVOKABLE void importPluginPackage(QUrl url);
     Q_INVOKABLE void resize(double width, double height);
     Q_INVOKABLE void action(QString action);
@@ -310,6 +311,7 @@ class Engine : public QObject {
     void clearCredentials();
     void performanceRequested();
     void localImportRequested(bool folder);
+    void impulseRequested();
     void pluginPackageRequested();
     void mvRequested();
     void songMvRequested(QJsonObject track, QString videoID);

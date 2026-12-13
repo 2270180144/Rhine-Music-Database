@@ -8,7 +8,7 @@ class AudioResampler {
   public:
     AudioResampler();
     ~AudioResampler();
-    bool configure(const QAudioFormat &input, const QAudioFormat &output);
+    bool configure(const QAudioFormat &input, const QAudioFormat &output, bool tuning432 = false);
     bool convert(const QAudioBuffer &input, QByteArray &output);
     bool finish(QByteArray &output);
     bool bypass() const;

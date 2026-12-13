@@ -1,4 +1,5 @@
 #include "PluginTestPackage.h"
+#include "DspSettings.h"
 #include <QEventLoop>
 #include "NativeHud.h"
 #include "DesktopLyricsLayout.h"
@@ -172,7 +173,12 @@ bool checkSettingsSchema() {
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     audio.append({"dsp-eq", "dsp-band-32", "dsp-band-64", "dsp-band-125", "dsp-band-250", "dsp-band-500",
                   "dsp-band-1000", "dsp-band-2000", "dsp-band-4000", "dsp-band-8000", "dsp-band-16000",
-                  "dsp-gain", "dsp-crossfeed", "dsp-space", "dsp-compressor", "dsp-limiter"});
+                  "dsp-gain", "dsp-low", "dsp-mid", "dsp-high", "dsp-crossfeed", "dsp-space",
+                  "dsp-compressor", "dsp-limiter"});
+    audio.append({"dsp-432", "dsp-bypass", "dsp-fade", "dsp-convolver", "dsp-ir-mix", "dsp-protect"});
+    for (const auto &p : DspSettings::parameters) {
+        audio.append(p.key);
+    }
     for (const auto &key : audio) {
         if (!key.startsWith("dsp-")) {
             continue;
@@ -9683,14 +9689,128 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
             }
             // main 已把设置隔离到临时目录，离线 Host 默认忽略偏好读写。
             QScopedValueRollback<bool> online(host.offline, false);
-            const auto oldEq = host.preference("dsp-eq");
-            const auto oldBass = host.preference("dsp-band-32");
-            const auto oldTreble = host.preference("dsp-band-16000");
+            auto settings = AppStorage::settings();
+            QVariantMap saved;
+            for (const auto &key : settings.allKeys()) {
+                if (key.startsWith("panel/dsp-")) {
+                    saved.insert(key, settings.value(key));
+                    settings.remove(key);
+                }
+            }
             const auto restore = qScopeGuard([&] {
-                host.setPreference("dsp-eq", oldEq);
-                host.setPreference("dsp-band-32", oldBass);
-                host.setPreference("dsp-band-16000", oldTreble);
+                for (const auto &key : settings.allKeys()) {
+                    if (key.startsWith("panel/dsp-")) {
+                        settings.remove(key);
+                    }
+                }
+                for (auto it = saved.cbegin(); it != saved.cend(); ++it) {
+                    settings.setValue(it.key(), it.value());
+                }
             });
+            hud.action("settings:tuning:engine");
+            draw();
+            if (!hasAction(hud.hits, "settings:toggle:dsp-432")) {
+                return false;
+            }
+            hud.action("settings:toggle:dsp-432");
+            auto pitch = DspSettings::read(settings);
+            if (!pitch || !pitch->tuning432 || pitch->hasEffects()) {
+                return false;
+            }
+            hud.action("settings:toggle:dsp-bypass");
+            if (DspSettings::read(settings)) {
+                return false;
+            }
+            hud.action("settings:toggle:dsp-bypass");
+            if (!DspSettings::read(settings)) {
+                return false;
+            }
+            hud.action("settings:tuning-reset");
+            hud.action("settings:tuning-cancel");
+            if (!DspSettings::read(settings)) {
+                return false;
+            }
+            for (auto key : {"dsp-profile", "dsp-last-eq", "dsp-ir", "dsp-band-32", "dsp-fade"}) {
+                host.setPreference(key, "5");
+            }
+            hud.action("settings:tuning-reset");
+            draw();
+            if (!hasAction(hud.hits, "settings:tuning-confirm")) {
+                return false;
+            }
+            hud.action("settings:tuning-confirm");
+            if (!host.preference("dsp-profile").isEmpty() || !host.preference("dsp-last-eq").isEmpty() ||
+                !host.preference("dsp-ir").isEmpty() || host.preference("dsp-band-32") != "0" ||
+                host.preference("dsp-fade") != "240" || DspSettings::read(settings)) {
+                return false;
+            }
+            if (!portrait && theme == "light") {
+                QTemporaryDir dir;
+                QFile file(dir.filePath("impulse.wav"));
+                if (!file.open(QIODevice::WriteOnly)) {
+                    return false;
+                }
+                file.write(QByteArray::fromHex("524946462800000057415645666d7420100000000100010080bb000000770"
+                                               "10002001000646174610400000000400020"));
+                file.close();
+                hud.loadImpulse(QUrl::fromLocalFile(file.fileName()));
+                QElapsedTimer timeout;
+                timeout.start();
+                while (host.preference("dsp-ir").isEmpty() && timeout.elapsed() < 5000) {
+                    QCoreApplication::processEvents();
+                    QThread::msleep(2);
+                }
+                const auto ir = DspSettings::read(settings);
+                if (!ir || !ir->impulse || ir->irRate != 48000 || ir->irChannels != 1 ||
+                    *ir->impulse != std::vector<float>{1, .5f}) {
+                    qCritical() << "Impulse import failed";
+                    return false;
+                }
+                hud.action("settings:ir-clear");
+                if (DspSettings::read(settings)) {
+                    return false;
+                }
+            }
+            hud.action("settings:tuning:eq");
+            for (const QString name : {"AKG K712", "Beats Pro"}) {
+                hud.setSettingsSearch("AutoEQ " + name);
+                draw();
+                if (getHit(hud.hits, "settings:found:0").value("label") != name) {
+                    return false;
+                }
+            }
+            if (AutoEq::catalog().size() < 5000 ||
+                !AutoEq::parse("Preamp: -1 dB\nFilter 1: ON PK Fc 100 Hz Gain 1.2 dB Q 0.7").contains("g") ||
+                !AutoEq::parse("Preamp: 0 dB\nFilter 1: ON PK Fc 0 Hz Gain 3 dB Q 1").isEmpty()) {
+                return false;
+            }
+            hud.setSettingsSearch("AutoEQ 64 Audio A12t");
+            draw();
+            hud.action("settings:found:0");
+            draw();
+            const auto autoEq = DspSettings::read(AppStorage::settings());
+            if (!autoEq || !autoEq->autoEq || autoEq->count != 10 || autoEq->preampDb != -4.8f) {
+                return false;
+            }
+            hud.action("setting:dsp-gain:3");
+            hud.action("settings:autoeq-clear");
+            const auto cleared = DspSettings::read(settings);
+            if (!cleared || cleared->autoEq || cleared->preampDb != 3) {
+                return false;
+            }
+            hud.action("setting:dsp-gain:0");
+            hud.action("setting:dsp-eq:gentle");
+            auto eq = DspSettings::read(AppStorage::settings());
+            if (!eq || eq->autoEq || eq->count != 10 || eq->bands[1].db != -.2f) {
+                return false;
+            }
+            hud.action("setting:dsp-band-32:5");
+            hud.action("setting:dsp-low:3");
+            eq = DspSettings::read(AppStorage::settings());
+            if (!eq || eq->count != 11 || eq->bands[0].hz != 80 || eq->bands[2].db != -.2f) {
+                return false;
+            }
+            hud.action("settings:reset-dsp:eq");
             hud.action("setting:dsp-eq:custom");
             hud.action("setting:dsp-band-32:5");
             hud.action("setting:dsp-band-16000:3");
@@ -9730,6 +9850,25 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
             hud.action("settings:tuning:fx");
             draw();
             capture("fx");
+            hud.action("setting:dsp-space:fx");
+            hud.action("setting:dsp-fx-mix:750");
+            hud.action("setting:dsp-fx-width:50");
+            auto effects = DspSettings::read(AppStorage::settings());
+            if (!effects || effects->roomMix != .75f || effects->width != .5f) {
+                return false;
+            }
+            hud.action("settings:reset-dsp:fx");
+            hud.action("settings:tuning:volume");
+            hud.action("setting:dsp-boost:150");
+            hud.action("settings:toggle:dsp-protect");
+            effects = DspSettings::read(AppStorage::settings());
+            if (!effects || !effects->limiter || effects->boost != 1.5f) {
+                return false;
+            }
+            hud.action("settings:toggle:dsp-protect");
+            hud.action("setting:dsp-boost:100");
+            hud.action("settings:tuning:fx");
+            draw();
             if (!hasAction(hud.hits, "setting:dsp-space:wide") || hud.settingsScroll != 0.) {
                 qCritical() << "FX tab did not reset the viewport";
                 return false;

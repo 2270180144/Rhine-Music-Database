@@ -124,7 +124,9 @@ impl SpatialFx {
         let shorter_delay = delay_frames.saturating_sub(spread_frames).max(1);
         let filter_alpha = lowpass_alpha(self.settings.filter_hz, self.sample_rate);
         let crossfeed = 0.12 + (self.settings.size * 0.58);
-        let feedback = self.settings.feedback * (1.0 - self.settings.damp * 0.25);
+        // Both stereo sums contribute to feedback. Keep their combined loop gain below unity.
+        let bound = 0.95 / ((1.0 + crossfeed) * (1.0 + crossfeed));
+        let feedback = (self.settings.feedback * (1.0 - self.settings.damp * 0.25)).min(bound);
 
         for frame in buf.chunks_exact_mut(channels) {
             let dry_l = frame[0];

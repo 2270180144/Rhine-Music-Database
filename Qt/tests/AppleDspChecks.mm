@@ -95,6 +95,27 @@ bool checkPlayback(const QUrl &url, const RhineDspConfig &config) {
         qWarning() << current->diagnosticState();
         return false;
     }
+    auto changed = config;
+    changed.preampDb = -12;
+    changed.tuning432 = true;
+    current->updateDsp(&changed);
+    if (!waitFor([&] {
+            const auto state = current->diagnosticState();
+            return std::abs(state["nativePlayingRate"].toDouble() - 432. / 440) < .0001 &&
+                   state["dspPreampDb"].toInt() == -12 && state["dspFrames"].toDouble() > 0;
+        })) {
+        qWarning() << "live update" << current->diagnosticState();
+        return false;
+    }
+    current->updateDsp(nullptr);
+    if (!current->diagnosticState()["dspBypass"].toBool()) {
+        return false;
+    }
+    current->updateDsp(&config);
+    if (!waitFor([&] { return processed(*current); })) {
+        qWarning() << "reactivation" << current->diagnosticState();
+        return false;
+    }
     current->seek(1200);
     if (!waitFor([&] { return !current->isSeeking() && current->status() == Status::Ready; })) {
         return false;

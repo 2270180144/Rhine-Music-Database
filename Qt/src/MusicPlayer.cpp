@@ -1048,7 +1048,7 @@ void MusicPlayer::toggle() {
     if (!current.isEmpty()) {
         // 按播放意图决定：缓冲时 requested=true、playing=false，按 playing 判断会在图标显示
         // 「暂停」时发出恢复命令。
-        setPaused(playIntent());
+        setPaused(playIntent(), true, true);
     }
 }
 
@@ -1057,8 +1057,8 @@ bool MusicPlayer::playIntent() const {
            (state.value("requested").toBool() || state.value("playing").toBool());
 }
 
-void MusicPlayer::setPaused(bool paused) {
-    if (remoteCommand("pause", {{"paused", paused}})) {
+void MusicPlayer::setPaused(bool paused, bool manual, bool toggleIntent) {
+    if (remoteCommand("pause", {{"paused", paused}, {"manual", manual}})) {
         return;
     }
 #if RHINE_SENTRY
@@ -1076,6 +1076,15 @@ void MusicPlayer::setPaused(bool paused) {
     if (!paused && !current.isEmpty()) {
         emit playbackStarting();
     }
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    if (manual) {
+        m_host->mediaControl(paused ? "manual-pause" : "manual-resume", toggleIntent ? 1 : 0);
+        return;
+    }
+#else
+    Q_UNUSED(manual)
+    Q_UNUSED(toggleIntent)
+#endif
     m_host->mediaControl(paused ? "pause" : "resume");
 }
 

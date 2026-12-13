@@ -6,7 +6,6 @@
 //! - soft feed-forward compressor followed by a peak limiter
 
 const EPSILON: f32 = 1.0e-6;
-const LIMITER_ATTACK_MS: f32 = 0.5;
 
 #[derive(Debug, Clone, Copy)]
 pub struct CompressorSettings {
@@ -56,7 +55,6 @@ pub struct DynamicsChain {
     limiter: LimiterSettings,
     compressor_attack_coeff: f32,
     compressor_release_coeff: f32,
-    limiter_attack_coeff: f32,
     limiter_release_coeff: f32,
     compressor_gain_db: f32,
     limiter_gain: f32,
@@ -72,7 +70,6 @@ impl DynamicsChain {
             limiter: LimiterSettings::disabled(),
             compressor_attack_coeff: 0.0,
             compressor_release_coeff: 0.0,
-            limiter_attack_coeff: 0.0,
             limiter_release_coeff: 0.0,
             compressor_gain_db: 0.0,
             limiter_gain: 1.0,
@@ -98,7 +95,7 @@ impl DynamicsChain {
             ratio: ratio.clamp(1.0, 12.0),
             attack_ms: attack_ms.clamp(1.0, 100.0),
             release_ms: release_ms.clamp(20.0, 500.0),
-            makeup_gain_db: makeup_gain_db.clamp(-12.0, 12.0),
+            makeup_gain_db: makeup_gain_db.clamp(-20.0, 20.0),
         };
         self.refresh_coefficients();
         if !enabled {
@@ -184,7 +181,7 @@ impl DynamicsChain {
         };
 
         let coeff = if desired_gain < self.limiter_gain {
-            self.limiter_attack_coeff
+            0.0 // 即时衰减，防止首帧越过上限。
         } else {
             self.limiter_release_coeff
         };
@@ -206,7 +203,6 @@ impl DynamicsChain {
     fn refresh_coefficients(&mut self) {
         self.compressor_attack_coeff = time_to_coeff(self.compressor.attack_ms, self.sample_rate);
         self.compressor_release_coeff = time_to_coeff(self.compressor.release_ms, self.sample_rate);
-        self.limiter_attack_coeff = time_to_coeff(LIMITER_ATTACK_MS, self.sample_rate);
         self.limiter_release_coeff = time_to_coeff(self.limiter.release_ms, self.sample_rate);
         self.limiter_input_gain_lin = db_to_linear(self.limiter.input_gain_db);
         self.limiter_ceiling_lin = db_to_linear(self.limiter.ceiling_db);

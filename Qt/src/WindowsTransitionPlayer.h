@@ -9,6 +9,7 @@
 #include <memory>
 
 class AudioPlayer;
+struct RhineDspConfig;
 class AppleTransitionAudio;
 
 // A Qt decoder and existing PCM/WASAPI output, with preroll and source-clock mapping.
@@ -39,6 +40,7 @@ class WindowsTransitionPlayer {
     void seek(qint64 sourceMs);
     void setPaused(bool paused);
     void setVolume(float volume);
+    void updateDsp(const RhineDspConfig *config);
     void setOutputPolicy(AudioOutputFormat::Policy policy);
     void enableDiagnostics(bool enabled);
     void enableSpectrum(bool enabled);

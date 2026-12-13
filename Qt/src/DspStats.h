@@ -70,6 +70,11 @@ inline void appendDspStats(QJsonObject &values, const DspStats *stats) {
         values["dspBands"] = stats->bands.load();
         values["dspPreampDb"] = config.preampDb;
         values["dspCrossfeed"] = channels == 2 && config.crossfeed != 0;
+        values["dspConvolver"] = config.irMix > 0;
+        values["dspAutoEq"] = config.autoEq != 0;
+        values["dspBoost"] = config.boost;
+        values["dspBalance"] = channels == 2 ? config.balance : 0.f;
+        values["dspStereoWidth"] = channels == 2 ? config.width : 1.f;
         values["dspWidth"] = channels == 2 && config.width != 1;
         values["dspRoom"] = channels == 2 && config.roomMix > 0;
         values["dspCompressor"] = config.compressor != 0;

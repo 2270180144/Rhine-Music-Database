@@ -40,6 +40,7 @@ class UiSoundFeedback;
 class NativeHud : public QObject {
     Q_OBJECT
   public:
+    void loadImpulse(const QUrl &url);
     enum class GlassBackend { None, Apple, Frosted };
 
     struct Row {
@@ -382,6 +383,7 @@ class NativeHud : public QObject {
 
   signals:
     void localImportRequested(bool folder);
+    void impulseRequested();
     void pluginPackageRequested();
     void mvRequested();
     void songMvRequested(QJsonObject track, QString videoID);
@@ -808,6 +810,14 @@ class NativeHud : public QObject {
     void paintSettingsCards(const SettingsCard::Model &model, const SettingsCard::Layout &layout);
     QVector<ResponsiveHudContent::Item> settingsCustomContent(const QString &renderer, double width);
     void paintNarrowSettingsCustomSection(const QString &renderer, const QRectF &body);
+    bool m_confirmTuningReset = false;
+    QString m_irStatus;
+    int m_irGeneration = 0;
+    QString m_irName;
+    QString m_irCache;
+    int m_autoEqPending = -1;
+    int m_autoEqFailed = -1;
+    QHash<int, QJsonObject> m_autoEqDownloaded;
     QString m_tuningTab = "eq";
     QString m_settingsCategory = "playback";
     QString m_settingsSearch;

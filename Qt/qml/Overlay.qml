@@ -144,6 +144,13 @@ Item {
                 }
             }
             FileDialog {
+                id: impulseDialog
+                title: "导入脉冲响应"
+                fileMode: FileDialog.OpenFile
+                nameFilters: ["脉冲响应 (*.wav *.flac *.aif *.aiff *.irs)"]
+                onAccepted: rhine.importImpulse(selectedFile)
+            }
+            FileDialog {
                 id: pluginPackageDialog
                 objectName: "pluginPackageDialog"
                 title: "导入插件包"
@@ -158,6 +165,9 @@ Item {
             }
             Connections {
                 target: rhine
+                function onImpulseRequested() {
+                    pluginDialogs.openDialog(impulseDialog);
+                }
                 function onPluginPackageRequested() {
                     pluginDialogs.openDialog(pluginPackageDialog);
                 }

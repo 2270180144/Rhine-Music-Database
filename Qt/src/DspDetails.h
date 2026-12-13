@@ -66,13 +66,25 @@ inline QString dspDetails(const QVariantMap &audio, bool floatOutput, const QStr
                                 : QStringLiteral("OFF");
     text += QStringLiteral("\nPreamp  ") +
             (active ? QString::number(audio.value("dspPreampDb").toDouble()) + " dB" : unknown);
-    text += QStringLiteral("\nAutoEQ  OFF · 未接入\nCrossfeed  %1\nStereo FX  %2\nCompressor  %3"
-                           "\nLimiter  %4\nConvolver  OFF · 未接入")
+    if (audio.value("dsp432").toBool()) {
+        text += QStringLiteral("\nReference pitch  432 Hz");
+    }
+    text += QStringLiteral("\nAutoEQ  ") + toggle("dspAutoEq");
+    text += QStringLiteral("\nCrossfeed  %1\nStereo FX  %2\nCompressor  %3"
+                           "\nLimiter  %4\nConvolver  %5")
                 .arg(toggle("dspCrossfeed"),
-                     active && audio.value("dspRoom").toBool()    ? QStringLiteral("房间混响")
-                     : active && audio.value("dspWidth").toBool() ? QStringLiteral("加宽")
-                                                                  : QStringLiteral("OFF"),
-                     toggle("dspCompressor"), toggle("dspLimiter"));
+                     active && audio.value("dspBalance").toDouble() != 0
+                         ? QStringLiteral("平衡 %1").arg(audio.value("dspBalance").toDouble())
+                     : active && audio.value("dspRoom").toBool() ? QStringLiteral("房间混响")
+                     : active && audio.value("dspWidth").toBool()
+                         ? QStringLiteral("宽度 %1%")
+                               .arg(qRound(100 * audio.value("dspStereoWidth", 1.).toDouble()))
+                         : QStringLiteral("OFF"),
+                     toggle("dspCompressor"), toggle("dspLimiter"), toggle("dspConvolver"));
+    if (active) {
+        text +=
+            QStringLiteral("\nVolume boost  %1%").arg(qRound(100 * audio.value("dspBoost", 1.).toDouble()));
+    }
     const auto time = [&](const char *key) {
         return active ? QString::number(audio.value(key).toDouble(), 'f', 2) + QStringLiteral(" µs")
                       : unknown;
@@ -87,6 +99,7 @@ inline QString dspDetails(const QVariantMap &audio, bool floatOutput, const QStr
                      active ? audio.value("dspClipping").toString() : unknown,
                      active                                 ? QStringLiteral("OFF")
                      : audio.value("dspRequested").toBool() ? QStringLiteral("ON · 暂未处理")
+                     : audio.value("dsp432").toBool()       ? QStringLiteral("ON · 仅旁路 Rust 音效")
                                                             : QStringLiteral("ON"));
     return text;
 }

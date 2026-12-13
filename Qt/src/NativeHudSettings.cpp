@@ -1,6 +1,12 @@
 #include <QScopedValueRollback>
 #include "NativeHud.h"
 #include "AcousticTuning.h"
+#include "DspSettings.h"
+#include <QNetworkReply>
+#include "TransitionPcm.h"
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrentRun>
+#include <QNetworkAccessManager>
 #include "ResponsiveHudCanvas.h"
 #include "AudioCacheCard.h"
 #if RHINE_SENTRY
@@ -441,6 +447,28 @@ SettingsCard::Model NativeHud::categorizedSettingsModel() {
     const bool desktop = desktopSettingsOpen();
     const auto viewport = desktop ? desktopSettingsViewport() : m_responsive.settingsViewport();
     auto model = buildSettingsModel(settingsContext(), viewport, settingsScroll, expandedPreference, textScale());
+    if (m_settingsCategory == "tuning") {
+        model.confirmTuningReset = m_confirmTuningReset;
+        const auto profile = QJsonDocument::fromJson(m_host->preference("dsp-profile").toUtf8()).object();
+        if (!profile.isEmpty()) {
+            model.autoEqName = profile["name"].toString();
+            if (m_host->preference("dsp-eq") == "custom") {
+                model.autoEqGain = profile["pa"].toDouble();
+                model.autoEqDetails = QStringLiteral("%1 段 · %2")
+                                          .arg(profile["g"].toArray().size())
+                                          .arg(profile["source"].toString());
+            }
+        }
+        if (m_tuningTab == "fx") {
+            const auto data = m_host->preference("dsp-ir");
+            if (data != m_irCache) {
+                m_irCache = data;
+                m_irName = QJsonDocument::fromJson(data.toUtf8()).object()["name"].toString();
+            }
+            model.impulseName = m_irStatus + m_irName;
+        }
+        model.lastEq = m_host->preference("dsp-last-eq");
+    }
     model.desktop = desktop;
     model.optionOffset = settingsOptionOffset;
     // 输出状态与插件入口直接复用后端快照和既有动作。
@@ -514,6 +542,66 @@ void NativeHud::setSettingsSearch(const QString &text) {
 }
 
 bool NativeHud::categorizedSettingsAction(const QString &value) {
+    if (m_settingsCategory == "tuning" && m_tuningTab == "engine" && value == "settings:tuning-reset") {
+        m_confirmTuningReset = true;
+        m_host->invalidate();
+        return true;
+    }
+    const bool confirm = std::exchange(m_confirmTuningReset, false);
+    if (confirm && m_settingsCategory == "tuning" && m_tuningTab == "engine" &&
+        value == "settings:tuning-confirm") {
+        ++m_irGeneration;
+        m_irStatus.clear();
+        for (auto key : {"dsp-ir", "dsp-profile", "dsp-last-eq"}) {
+            m_host->setPreference(key, {});
+        }
+        for (const auto &d : SettingsSchema::descriptors()) {
+            if (d.id.startsWith("dsp-")) {
+                m_host->setPreference(d.id, d.defaultValue);
+            }
+        }
+        m_host->invalidate();
+        return true;
+    }
+    if (value == "settings:tuning-cancel" || value == "settings:autoeq-clear") {
+        if (value == "settings:autoeq-clear") {
+            m_host->setPreference("dsp-profile", {});
+        }
+        m_host->invalidate();
+        return true;
+    }
+    if (value == "settings:ir-select") {
+        emit impulseRequested();
+        return true;
+    }
+    if (value == "settings:ir-clear") {
+        ++m_irGeneration;
+        m_irStatus.clear();
+        m_host->setPreference("dsp-ir", {});
+        m_host->setPreference("dsp-convolver", "off");
+        m_host->invalidate();
+        return true;
+    }
+    if (value == "settings:autoeq") {
+        setSettingsSearch("AutoEQ ");
+        return true;
+    }
+    if (m_settingsCategory == "tuning" && value == "settings:reset-dsp:" + m_tuningTab) {
+        if (m_tuningTab == "eq") {
+            m_host->setPreference("dsp-profile", {});
+            m_host->setPreference("dsp-last-eq", {});
+        }
+        for (const auto &d : SettingsSchema::descriptors()) {
+            if (d.id.startsWith("dsp-") && d.id != "dsp-crossfeed" && d.id != "dsp-convolver" &&
+                d.id != "dsp-ir-mix" && AcousticTuning::tabFor(d.id) == m_tuningTab) {
+                const bool keepEq = d.id == "dsp-eq" && m_host->preference(d.id) != "off" &&
+                                    !m_host->preference(d.id).isEmpty();
+                m_host->setPreference(d.id, keepEq ? "custom" : d.defaultValue);
+            }
+        }
+        m_host->invalidate();
+        return true;
+    }
     const auto tabPrefix = QStringLiteral("settings:tuning:");
     if (value.startsWith(tabPrefix)) {
         const auto tab = value.sliced(tabPrefix.size());
@@ -545,7 +633,12 @@ bool NativeHud::categorizedSettingsAction(const QString &value) {
         if (descriptor && descriptor->storage == SettingsSchema::StorageType::OnOff &&
             SettingsSchema::visible(*descriptor, context) && SettingsSchema::enabled(*descriptor, context)) {
             m_settingsFocus = value;
-            applySettingValue(id, SettingsSchema::switchTarget(*descriptor, context));
+            if (id == "dsp-limiter" && m_host->preference("dsp-protect") == "on") {
+                applySettingValue("dsp-protect", "off");
+                applySettingValue(id, "off");
+            } else {
+                applySettingValue(id, SettingsSchema::switchTarget(*descriptor, context));
+            }
         }
         return true;
     }
@@ -582,6 +675,48 @@ bool NativeHud::categorizedSettingsAction(const QString &value) {
         const int index = value.mid(15).toInt(&valid);
         if (valid && index >= 0 && index < m_settingsMatches.size()) {
             const auto match = m_settingsMatches.at(index);
+            if (match.settingId == "dsp-profile") {
+                const auto i = match.action.toInt();
+                const auto &entry = AutoEq::catalog().at(i);
+                auto profile = entry.profile.isEmpty() ? m_autoEqDownloaded.value(i) : entry.profile;
+                if (profile.isEmpty()) {
+                    if (m_autoEqPending >= 0) {
+                        return true;
+                    }
+                    m_autoEqPending = i;
+                    auto *manager = new QNetworkAccessManager(this);
+                    QNetworkRequest request(entry.url);
+                    request.setTransferTimeout(15000);
+                    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                                         QNetworkRequest::ManualRedirectPolicy);
+                    auto *reply = manager->get(request);
+                    connect(reply, &QNetworkReply::finished, this, [this, manager, reply, i] {
+                        m_autoEqPending = -1;
+                        const auto profile = reply->error() == QNetworkReply::NoError
+                                                 ? AutoEq::parse(reply->read(65537))
+                                                 : QJsonObject{};
+                        m_autoEqFailed = profile.isEmpty() ? i : -1;
+                        if (!profile.isEmpty()) {
+                            m_autoEqDownloaded.insert(i, profile);
+                        }
+                        manager->deleteLater();
+                        m_host->invalidate();
+                    });
+                    m_host->invalidate();
+                    return true;
+                }
+                profile["name"] = entry.name;
+                profile["source"] = entry.source;
+                for (int hz : DspSettings::frequencies) {
+                    m_host->setPreference(DspSettings::bandKey(hz), "0");
+                }
+                for (auto key : {"dsp-gain", "dsp-low", "dsp-mid", "dsp-high"}) {
+                    m_host->setPreference(key, "0");
+                }
+                m_host->setPreference(
+                    "dsp-profile", QString::fromUtf8(QJsonDocument(profile).toJson(QJsonDocument::Compact)));
+                m_host->setPreference("dsp-eq", "custom");
+            }
             categorizedSettingsAction("settings:category:" + match.category);
             if (modal == "settings") {
                 if (match.category == "tuning") {
@@ -616,7 +751,7 @@ bool NativeHud::categorizedSettingsKey(const QString &value, bool command) {
         for (const auto &entry : hits) {
             const auto hit = entry.toObject();
             const auto route = settingsControlAction(hit.value("action").toString());
-            if (route == "settings:dismiss-options") {
+            if (hit["tuningTrack"].toBool() || route == "settings:dismiss-options") {
                 continue;
             }
             if (bounds.contains(hit.value("x").toDouble(), hit.value("y").toDouble()) && !route.isEmpty() &&
@@ -666,6 +801,35 @@ bool NativeHud::categorizedSettingsKey(const QString &value, bool command) {
 
 void NativeHud::findSettingsMatches(const SettingsCard::Model &model, const QString &search) {
     m_settingsMatches.clear();
+    if (search.startsWith("AutoEQ", Qt::CaseInsensitive) && findCategory("tuning")) {
+        const auto query = AutoEq::normalize(search.mid(6));
+        const auto &all = AutoEq::catalog();
+        for (int i = 0; i < all.size(); ++i) {
+            const auto &entry = all.at(i);
+            if (!entry.normalized.contains(query)) {
+                continue;
+            }
+            const auto note = !entry.profile.isEmpty()         ? "本地 · 应用"
+                              : m_autoEqPending == i           ? "下载中"
+                              : m_autoEqFailed == i            ? "下载失败 · 重试"
+                              : m_autoEqDownloaded.contains(i) ? "已下载 · 应用"
+                                                               : "在线 · 下载";
+            const bool exact = !query.isEmpty() && AutoEq::normalize(entry.name) == query;
+            if (!exact && m_settingsMatches.size() >= 100) {
+                continue;
+            }
+            m_settingsMatches.insert(
+                exact ? 0 : m_settingsMatches.size(),
+                {"tuning", entry.name, entry.source + " · " + note, "dsp-profile", {}, QString::number(i)});
+            if (m_settingsMatches.size() > 100) {
+                m_settingsMatches.removeLast();
+            }
+            if (query.isEmpty() && m_settingsMatches.size() == 100) {
+                break;
+            }
+        }
+        return;
+    }
     const auto terms = search.split(' ', Qt::SkipEmptyParts);
     if (terms.isEmpty()) {
         return;
@@ -875,9 +1039,7 @@ void NativeHud::desktopSettingsPanel(bool glass) {
             commands.append(command);
         }
         for (const auto &entry : std::as_const(canvas.hits)) {
-            const auto item = entry.toObject();
-            hit(item["x"].toDouble(), item["y"].toDouble(), item["width"].toDouble(),
-                item["height"].toDouble(), item["action"].toString(), item["label"].toString());
+            hits.append(entry);
         }
     } else if (wide || !m_settingsShowCategories) {
         const auto layout = SettingsCard::layout(model);
@@ -1341,7 +1503,35 @@ void NativeHud::applySettingValue(const QString &id, const QString &value) {
     }
     const auto current = SettingsSchema::read(*descriptor, context);
     const auto target = SettingsSchema::normalize(*descriptor, context, value);
-    if (target == current.canonical) {
+    if (id == "dsp-convolver" && target == "off") {
+        ++m_irGeneration;
+        m_irStatus.clear();
+    }
+    if (id == "dsp-eq" && target == "off" && current.canonical != "off") {
+        m_host->setPreference("dsp-last-eq", current.canonical);
+    }
+    if ((id == "dsp-eq" && target != "off") || id.startsWith("dsp-band-") || id == "dsp-low" ||
+        id == "dsp-mid" || id == "dsp-high") {
+        if (!m_host->preference("dsp-profile").isEmpty() &&
+            !(id == "dsp-eq" && current.canonical == "off" && target == "custom")) {
+            m_host->setPreference("dsp-profile", {});
+            m_host->invalidate();
+        }
+    }
+    if (id.startsWith("dsp-band-") || (id == "dsp-eq" && target == "custom")) {
+        if (const auto *preset = DspSettings::preset(m_host->preference("dsp-eq"))) {
+            for (size_t i = 0; i < DspSettings::frequencies.size(); ++i) {
+                m_host->setPreference(DspSettings::bandKey(DspSettings::frequencies[i]),
+                                      QString::number(preset->db[i]));
+            }
+            m_host->setPreference("dsp-eq", "custom");
+        }
+    }
+    if ((id == "dsp-low" || id == "dsp-mid" || id == "dsp-high") && target != "0" &&
+        (m_host->preference("dsp-eq").isEmpty() || m_host->preference("dsp-eq") == "off")) {
+        m_host->setPreference("dsp-eq", "custom");
+    }
+    if (target == current.canonical && !id.startsWith("dsp-band-")) {
         return;
     }
     if (descriptor->binding.kind == SettingsSchema::BindingKind::PlaybackPreset) {
@@ -1478,6 +1668,11 @@ void NativeHud::applySettingValue(const QString &id, const QString &value) {
 }
 
 void NativeHud::restoreSettingsDefaults() {
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    ++m_irGeneration;
+    m_irStatus.clear();
+    m_host->setPreference("dsp-ir", {});
+#endif
     expandedPreference.clear();
     // 透明主题会锁死界面配色，恢复默认前先切回莱茵主题以解锁界面配色恢复。
     if (m_host->preference("case-appearance") == "glass") {
@@ -1486,6 +1681,12 @@ void NativeHud::restoreSettingsDefaults() {
     const auto context = settingsContext();
     for (const auto &descriptor : SettingsSchema::descriptors()) {
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+        if (descriptor.id == "dsp-eq") {
+            m_host->setPreference("dsp-profile", {});
+            m_host->setPreference("dsp-last-eq", {});
+            m_host->setPreference("dsp-eq", "off");
+            continue;
+        }
         // 均衡器先恢复关闭，仍需清空被隐藏的自定义频段。
         if (descriptor.id.startsWith("dsp-band-")) {
             m_host->setPreference(descriptor.binding.preferenceKey, descriptor.defaultValue);
@@ -1583,4 +1784,76 @@ void NativeHud::refreshStorageUsage() {
         }
         owner->m_host->invalidate();
     });
+}
+
+void NativeHud::loadImpulse(const QUrl &url) {
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    if (!url.isLocalFile()) {
+        return;
+    }
+    const int generation = ++m_irGeneration;
+    m_irStatus = "正在解码…";
+    auto *watcher = new QFutureWatcher<QString>(this);
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, generation] {
+        watcher->deleteLater();
+        if (generation != m_irGeneration) {
+            return;
+        }
+        const auto data = watcher->result();
+        if (data.isEmpty()) {
+            m_irStatus = "导入失败，保留原设置 · ";
+        } else {
+            m_irStatus.clear();
+            m_host->setPreference("dsp-ir", data);
+            m_host->setPreference("dsp-convolver", "on");
+        }
+        m_host->invalidate();
+    });
+    watcher->setFuture(QtConcurrent::run([url]() -> QString {
+        const std::atomic_bool cancelled{false};
+        int rate = 0, channels = 0;
+        std::vector<float> samples, block;
+        float peak = 0;
+        const bool decoded = TransitionPcm::decode(url, cancelled, [&](const QAudioBuffer &buffer, qint64) {
+            using Action = TransitionPcm::Action;
+            const auto format = buffer.format();
+            if (!channels) {
+                rate = format.sampleRate();
+                channels = format.channelCount();
+            }
+            if (channels < 1 || channels > 2 || rate < 8000 || rate > 192000 ||
+                channels != format.channelCount() || rate != format.sampleRate() ||
+                !TransitionPcm::floats(buffer, block)) {
+                return Action::Fail;
+            }
+            const size_t limit = 16384 * channels;
+            for (float value : block) {
+                if (!std::isfinite(value)) {
+                    return Action::Fail;
+                }
+                peak = std::max(peak, std::abs(value));
+                samples.push_back(value);
+                if (samples.size() == limit) {
+                    return Action::Complete;
+                }
+            }
+            return Action::Continue;
+        });
+        if (!decoded || peak == 0) {
+            return {};
+        }
+        for (auto &sample : samples) {
+            sample /= peak;
+        }
+        const auto data = QByteArray::fromRawData(reinterpret_cast<const char *>(samples.data()),
+                                                  samples.size() * sizeof(float));
+        QJsonObject entry{{"name", url.fileName().left(150)},
+                          {"rate", rate},
+                          {"channels", channels},
+                          {"samples", QString::fromLatin1(data.toBase64())}};
+        return QString::fromUtf8(QJsonDocument(entry).toJson(QJsonDocument::Compact));
+    }));
+#else
+    Q_UNUSED(url)
+#endif
 }

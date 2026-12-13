@@ -96,6 +96,90 @@ int main() {
     rhine_dsp_process(dsp.get(), pcm.data(), 1);
     check(std::abs(pcm[0] - 0.6f) < 0.00001f && pcm[1] == -pcm[0], "width");
     config = {};
+    config.irRate = 24000;
+    config.irChannels = 1;
+    config.irMix = .5f;
+    config.impulse = std::make_shared<const std::vector<float>>(std::initializer_list<float>{.5f, .25f});
+    dsp = create(config);
+    pcm = {1, 0, 0, 0, 0, 0};
+    rhine_dsp_process(dsp.get(), pcm.data(), 3);
+    check(pcm[0] == .625f && pcm[2] > .1f && pcm[4] == .0625f && pcm[5] == 0, "IR mix and resampling");
+    pcm = {1, 0};
+    rhine_dsp_process(dsp.get(), pcm.data(), 1);
+    rhine_dsp_reset(dsp.get());
+    pcm.assign(6, 0);
+    rhine_dsp_process(dsp.get(), pcm.data(), 3);
+    check(pcm == std::vector<float>(6), "IR reset");
+    config = {};
+    auto impulse = std::make_shared<std::vector<float>>(16384);
+    for (size_t i = 0; i < impulse->size(); ++i) {
+        (*impulse)[i] = float(i % 71) / 100;
+    }
+    config.irRate = 48000;
+    config.irChannels = 1;
+    config.irMix = 1;
+    config.impulse = impulse;
+    dsp = create(config, 1);
+    pcm.assign(16400, 0);
+    pcm[0] = 1;
+    for (size_t offset = 0; offset < pcm.size(); offset += 257) {
+        rhine_dsp_process(dsp.get(), pcm.data() + offset, std::min<size_t>(257, pcm.size() - offset));
+    }
+    check(std::equal(impulse->begin(), impulse->end(), pcm.begin()) && pcm.back() == 0,
+          "Long IR across blocks and ring wrap");
+    config = {};
+    config.boost = 2;
+    dsp = create(config);
+    pcm = {.2f, -.25f};
+    rhine_dsp_process(dsp.get(), pcm.data(), 1);
+    check(pcm[0] == .4f && pcm[1] == -.5f, "volume boost");
+    config.limiter = 1;
+    config.ceilingDb = -6;
+    config.inputDb = 3;
+    dsp = create(config);
+    pcm.assign(96000, .8f);
+    rhine_dsp_process(dsp.get(), pcm.data(), 48000);
+    check(std::abs(pcm.front() - .501187f) < .0001f, "limiter attack");
+    check(std::abs(pcm.back() - .501187f) < .002f, "custom limiter ceiling");
+    config = {};
+    config.compressor = 1;
+    config.thresholdDb = -12;
+    config.ratio = 2;
+    config.makeupDb = 3;
+    dsp = create(config);
+    pcm.assign(96000, 1.f);
+    rhine_dsp_process(dsp.get(), pcm.data(), 48000);
+    check(std::abs(pcm.back() - .707946f) < .002f, "custom threshold ratio makeup");
+    config = {};
+    config.makeupDb = 20;
+    config.compressor = 1;
+    config.ratio = 1;
+    dsp = create(config);
+    pcm.assign(192000, .01f);
+    rhine_dsp_process(dsp.get(), pcm.data(), 96000);
+    check(std::abs(pcm.back() - .1f) < .002f, "full makeup range");
+    config = {};
+    config.balance = 1;
+    dsp = create(config);
+    pcm = {.4f, .4f};
+    rhine_dsp_process(dsp.get(), pcm.data(), 1);
+    check(std::abs(pcm[0]) < .001f && std::abs(pcm[1] - .4f) < .001f, "FX balance");
+    config = {};
+    config.delayMs = 10;
+    config.damp = 0;
+    config.feedback = .95f;
+    config.roomSize = 1;
+    config.roomMix = 1;
+    config.tempo = 2;
+    dsp = create(config);
+    pcm.assign(192000, 0);
+    pcm.front() = .5f;
+    rhine_dsp_process(dsp.get(), pcm.data(), 96000);
+    check(pcm[480] == .5f &&
+              std::all_of(pcm.end() - 2000, pcm.end(), [](float f) { return std::abs(f) < 1e-6f; }),
+          "short delay and decaying feedback");
+    config = {};
+    config.delayMs = 38;
     config.roomMix = 0.25f;
     dsp = create(config);
     pcm.assign(8192, 0);
@@ -123,6 +207,7 @@ int main() {
         rhine_dsp_destroy(highRate);
     }
     config.crossfeed = 1;
+    config.delayMs = 38;
     config.roomMix = 0.25f;
     config.bands[0] = {200, 3, 0.7f, 1};
     config.count = 1;

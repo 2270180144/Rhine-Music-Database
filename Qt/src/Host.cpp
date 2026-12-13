@@ -2027,6 +2027,21 @@ void Host::ensureAudioPlayer() {
     }
     audio = std::make_unique<AudioPlayer>([this] { emit mediaChanged(); });
     audio->setAudioCache(m_audioCacheStore, m_audioCacheProxy.get());
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    // 播放服务是偏好的实际写入端，合并一次预设或一串滑动产生的多次写入。
+    auto *updateDsp = new QTimer(this);
+    updateDsp->setSingleShot(true);
+    connect(this, &Host::preferenceChanged, updateDsp, [updateDsp](const QString &key) {
+        if (key.startsWith("dsp-") && key != "dsp-fade" && key != "dsp-last-eq") {
+            updateDsp->start(80);
+        }
+    });
+    connect(updateDsp, &QTimer::timeout, this, [this] {
+        if (audio) {
+            audio->refreshDsp();
+        }
+    });
+#endif
     audio->diagnosticEvent = [this](const QString &event, const QJsonObject &values) {
         recordPlaybackDiagnostic(event, values);
     };
@@ -2374,7 +2389,18 @@ const QStringList &preferenceKeys() {
         "debug-mode",
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
         "dsp-eq",
+        "dsp-profile",
+        "dsp-fade",
+        "dsp-bypass",
+        "dsp-432",
+        "dsp-ir",
+        "dsp-ir-mix",
+        "dsp-convolver",
+        "dsp-last-eq",
         "dsp-gain",
+        "dsp-low",
+        "dsp-mid",
+        "dsp-high",
         "dsp-crossfeed",
         "dsp-space",
         "dsp-compressor",
@@ -2643,6 +2669,9 @@ QByteArray Host::cacheScopeIdentity(const QString &service) const {
 
 bool Host::isPreferenceKey(const QString &key) {
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    if (key == "dsp-protect" || DspSettings::parameter(key)) {
+        return true;
+    }
     if (key.startsWith("dsp-band-")) {
         return std::any_of(DspSettings::frequencies.begin(), DspSettings::frequencies.end(),
                            [&](int hz) { return DspSettings::bandKey(hz) == key; });

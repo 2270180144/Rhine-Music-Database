@@ -134,6 +134,7 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
             selectArchiveOverviewPosition(position);
         }
     });
+    connect(&app->hud, &NativeHud::impulseRequested, this, &Engine::impulseRequested);
     connect(&app->hud, &NativeHud::pluginPackageRequested, this, &Engine::pluginPackageRequested);
 #if QT_CONFIG(accessibility)
     connect(&app->hud, &NativeHud::queueFeedbackShown, this, [this](const QString &message) {
@@ -4423,6 +4424,10 @@ void Engine::importLocal(QList<QUrl> urls) {
     }
     app->music.importLocal(paths);
     wake();
+}
+
+void Engine::importImpulse(QUrl url) {
+    app->hud.loadImpulse(url);
 }
 
 void Engine::importPluginPackage(QUrl url) {

@@ -28,7 +28,7 @@ foreach(arch IN LISTS dsp_archs)
                 -C panic=abort -O --target "${triple}" Qt/audio-dsp/lib.rs -o "${slice}"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         DEPENDS Qt/audio-dsp/lib.rs vendor/flick/equalizer.rs vendor/flick/crossfeed.rs
-                vendor/flick/fx.rs vendor/flick/dynamics.rs
+                vendor/flick/fx.rs vendor/flick/dynamics.rs vendor/flick/convolver.rs
         VERBATIM)
     list(APPEND dsp_slices "${slice}")
 endforeach()

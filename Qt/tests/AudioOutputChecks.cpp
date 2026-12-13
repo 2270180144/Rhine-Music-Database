@@ -74,9 +74,10 @@ QByteArray tone(int rate, double frequency, int frames) {
     }
     return bytes;
 }
-bool converted(const QByteArray &bytes, int inputRate, int outputRate, int chunkFrames, QByteArray &result) {
+bool converted(const QByteArray &bytes, int inputRate, int outputRate, int chunkFrames, QByteArray &result,
+               bool tuned = false) {
     AudioResampler converter;
-    if (!converter.configure(format(inputRate), format(outputRate))) {
+    if (!converter.configure(format(inputRate), format(outputRate), tuned)) {
         return false;
     }
     for (int byte = 0; byte < bytes.size(); byte += chunkFrames * 8) {
@@ -121,6 +122,21 @@ bool signalChecks() {
     bool ok = check(AudioResampler::available(), "The deployed Qt FFmpeg SWR runtime must load");
     if (!ok) {
         return false;
+    }
+    for (int rate : {44100, 48000, 96000, 192000}) {
+        QByteArray result;
+        if (!converted(tone(rate, 440, rate), rate, 48000, 257, result, true) ||
+            std::abs(result.size() / 8 - 48000. * 55 / 54) > 1) {
+            return check(false, "432 Hz duration");
+        }
+        const auto *samples = reinterpret_cast<const float *>(result.constData());
+        int cycles = 0;
+        for (int i = 201; i <= 48200; ++i) {
+            if (samples[2 * i] > 0 && samples[2 * i - 2] <= 0) {
+                ++cycles;
+            }
+        }
+        ok &= check(cycles == 432, "432 Hz pitch");
     }
     constexpr std::pair<int, int> rates[]{{44100, 48000},  {48000, 48000},  {96000, 48000},
                                           {192000, 48000}, {44100, 352800}, {44100, 384000}};
@@ -462,10 +478,37 @@ class AudioPlayerRegression {
                         validBits <= containerBits,
                     "Windows reports the mode and PCM bit depth of the opened endpoint");
         if (requested) {
-            AppStorage::settings().setValue("panel/dsp-gain", -3);
+            auto settings = AppStorage::settings();
+            settings.setValue("panel/dsp-bypass", "on");
+            audio.refreshDsp();
+            ok &= check(audio.diagnosticState()["dspBypass"].toBool(), "Live bypass");
+            settings.setValue("panel/dsp-bypass", "off");
+            audio.refreshDsp();
+            ok &= check(waitFor([&] { return audio.diagnosticState()["dspFrames"].toInt() > 0; }),
+                        "Resume live DSP");
+            settings.setValue("panel/dsp-gain", -3);
         }
 #endif
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+        const auto volume = audio.output.volume();
+        AppStorage::settings().setValue("panel/dsp-fade", 120);
+        audio.control("manual-pause");
+        ok &= check(waitFor([&] { return audio.manualGain < 1 && audio.manualGain > 0; }), "Fade starts");
+        audio.control("manual-pause", 1);
+        ok &= check(waitFor([&] { return !audio.manualFade.isActive(); }) && audio.playbackRequested,
+                    "Reverse fade");
+        audio.control("manual-pause");
+        ok &= check(waitFor([&] { return !audio.playbackRequested; }) && audio.output.volume() == volume,
+                    "Fade preserves volume");
+        audio.control("manual-resume");
+        ok &= check(audio.manualGain == 0 && waitFor([&] { return audio.manualGain == 1; }),
+                    "Fade in from silence");
+        AppStorage::settings().setValue("panel/dsp-fade", 0);
+        audio.control("manual-pause");
+        ok &= check(!audio.playbackRequested && !audio.manualFade.isActive(), "Zero fade pauses immediately");
+#else
         audio.control("pause");
+#endif
         const auto paused = audio.pcm.position();
         QElapsedTimer clock;
         clock.start();
@@ -537,7 +580,7 @@ int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
 #endif
     QTemporaryDir directory;
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     if (!AppStorage::initializePortable(directory.path()).isEmpty()) {
         return 1;
     }

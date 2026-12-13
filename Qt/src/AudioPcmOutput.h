@@ -29,6 +29,7 @@ class AudioPcmOutput {
     qint64 position() const;
     QJsonObject snapshot() const;
 #ifdef Q_OS_WIN
+    void updateDsp(const RhineDspConfig *config);
     void setDsp(const std::optional<RhineDspConfig> &config) {
         dspConfig = config;
     }
@@ -66,6 +67,12 @@ class AudioPcmOutput {
     std::unique_ptr<AudioResampler> resampler;
     std::unique_ptr<QAudioSink> sink;
 #ifdef Q_OS_WIN
+    // 记录新速度对应的输出时间，已经排队的旧音频仍按原速推进。
+    struct SpeedChange {
+        qint64 outputUs;
+        bool tuned;
+    };
+    QList<SpeedChange> speedChanges;
     std::optional<RhineDspConfig> dspConfig;
     std::unique_ptr<WindowsDsp> dsp;
     std::unique_ptr<WindowsAudioOutput> native;

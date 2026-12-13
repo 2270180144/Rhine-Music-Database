@@ -152,6 +152,9 @@ void WindowsTransitionPlayer::setPaused(bool value) {
     prerolled = false;
     audio->control(value ? "pause" : "resume");
 }
+void WindowsTransitionPlayer::updateDsp(const RhineDspConfig *config) {
+    audio->pcm.updateDsp(config);
+}
 void WindowsTransitionPlayer::setVolume(float value) {
     // A borrowed session shares the user's volume holder; fade only its PCM output gain.
     if (isBorrowed()) {

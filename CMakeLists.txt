@@ -203,6 +203,8 @@ set(RHINE_APP_SOURCES
     Qt/src/ResponsiveComments.cpp
     Qt/src/ResponsiveHudPages.cpp
     Qt/src/ResponsiveSettings.cpp
+    Qt/src/AutoEq.cpp
+    Qt/src/AutoEq.h
     Qt/src/AcousticTuning.cpp
     Qt/src/AcousticTuning.h
     Qt/src/ResponsiveHudContent.cpp
@@ -384,6 +386,10 @@ if(NOT RHINE_MOBILE_PLATFORM)
     set(RHINE_SYSTEM_CORE RhinePlaybackCore)
 endif()
 add_library(RhineCore STATIC ${RHINE_CORE_SOURCES})
+if(APPLE OR WIN32)
+    qt_add_resources(RhineCore "rhine_autoeq" PREFIX "/autoeq" BASE "vendor/flick/autoeq"
+        FILES vendor/flick/autoeq/autoeq_catalog.json vendor/flick/autoeq/index.md vendor/flick/autoeq/LICENSE)
+endif()
 qt_add_resources(RhineCore "rhine_hud" PREFIX "/hud" BASE "Assets/hud" FILES Assets/hud/quality-disc.png)
 if(APPLE AND NOT IOS)
     target_sources(RhineCore PRIVATE Qt/src/MacMenuBar.cpp Qt/src/MacMenuBar.h
