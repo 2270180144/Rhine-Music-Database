@@ -1,12 +1,12 @@
 # RHINE MUSIC DATABASE
 
-[Flutter repo](https://github.com/Rhine-Music-Database/Rhine-Music-Database-Flutter)
-
 **基于莱茵生命终端的音乐面板**
 
 本项目是对《明日方舟》特别映像「莱茵生命：访问」终端界面的非官方复刻。
 
 界面使用 **Qt 6 / QML / C++** 构建，支持 macOS、Windows、 Linux 和 iOS / iPadOS。
+
+Android 仓库地址：[Flutter repo](https://github.com/Rhine-Music-Database/Rhine-Music-Database-Flutter)
 
 Rhine Music Database 提供插件化多来源检索、账号登录、播放、同步歌词、本地音乐与关联 MV。
 
@@ -27,7 +27,7 @@ Rhine Music Database 提供插件化多来源检索、账号登录、播放、�
   </tr>
   <tr>
     <td align="center"><strong>歌曲详情</strong></td>
-    <td align="center"><strong>同步歌词</strong></td>
+    <td align="center"><strong>歌词页面</strong></td>
   </tr>
   <tr>
     <td width="50%"><img src="Assets/previews/discover.png" alt="探索" /></td>
@@ -38,22 +38,31 @@ Rhine Music Database 提供插件化多来源检索、账号登录、播放、�
     <td align="center"><strong>歌手页与曲目列表</strong></td>
   </tr>
   <tr>
-    <td width="50%"><img src="Assets/previews/tabmode_dark.png" alt="Tab Mode（暗色）" /></td>
-    <td width="50%"><img src="Assets/previews/detail_dark.png" alt="歌曲详情（暗色）" /></td>
-  </tr>
-  <tr>
-    <td align="center"><strong>Tab Mode（暗色）</strong></td>
-    <td align="center"><strong>歌曲详情（暗色）</strong></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="Assets/previews/queue.png" alt="播放队列" /></td>
+    <td width="50%"><img src="Assets/previews/select.png" alt="选择界面" /></td>
     <td width="50%"><img src="Assets/previews/settings.png" alt="面板设置" /></td>
   </tr>
   <tr>
-    <td align="center"><strong>播放队列</strong></td>
+    <td align="center"><strong>歌单选择</strong></td>
     <td align="center"><strong>面板设置</strong></td>
   </tr>
+  <tr>
+    <td width="50%"><img src="Assets/previews/panel_glass.png" alt="控制面板（透明主题）" /></td>
+    <td width="50%"><img src="Assets/previews/select_glass.png" alt="选择界面（透明主题）" /></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>资料库（透明主题）</strong></td>
+    <td align="center"><strong>歌单选择（透明主题）</strong></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="Assets/previews/detail_glass.png" alt="歌曲详情（透明主题）" /></td>
+    <td width="50%"><img src="Assets/previews/lyrics_glass.png" alt="歌词页面（透明主题）" /></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>歌曲详情（透明主题）</strong></td>
+    <td align="center"><strong>歌词页面（透明主题）</strong></td>
+  </tr>
 </table>
+
 
 ## 快速开始
 
