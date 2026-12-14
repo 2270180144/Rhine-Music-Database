@@ -10,6 +10,9 @@ struct SystemFormat {
     QAudioFormat format;
     // 0 = 不可用；1 = 当前系统混音/流格式；2 = 仅采样率与声道数。
     int status = 0;
+#ifdef Q_OS_MACOS
+    int integerBits = 0; // HAL 有效位数，保留 Qt 无法区分的 24 位流。
+#endif
 };
 /**
  * 主线程入口：只读取默认标记与设备 id，平台探测转交下面的 id 版本。

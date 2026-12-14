@@ -1,5 +1,5 @@
 #include "AppUpdater.h"
-#include "BuildIdentity.h"
+#include "AppIdentity.h"
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDateTime>
@@ -42,7 +42,7 @@ bool officialUrl(const QUrl &url, const QString &prefix) {
 
 QNetworkRequest request(const QUrl &url) {
     QNetworkRequest value(url);
-    value.setHeader(QNetworkRequest::UserAgentHeader, "RhineMusicDatabase/" + AppUpdater::currentVersion());
+    value.setHeader(QNetworkRequest::UserAgentHeader, "RhineMusicDatabase/" + AppIdentity::currentVersion());
     value.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     value.setTransferTimeout(30000);
     return value;
@@ -58,16 +58,6 @@ AppUpdater::~AppUpdater() {
         disconnect(m_reply, nullptr, this, nullptr);
         m_reply->abort();
     }
-}
-QString AppUpdater::currentVersion() {
-#if RHINE_RELEASE_BUILD
-    return QStringLiteral(RHINE_VERSION);
-#else
-    return QStringLiteral(RHINE_COMMIT_SHA);
-#endif
-}
-QString AppUpdater::commitTitle() {
-    return QStringLiteral(RHINE_COMMIT_TITLE);
 }
 QString AppUpdater::platformAsset() {
     const auto arch = QSysInfo::buildCpuArchitecture();
@@ -236,7 +226,7 @@ void AppUpdater::fetchRelease(bool useApi) {
             return;
         }
         QString error;
-        const auto current = RHINE_RELEASE_BUILD ? currentVersion() : QString();
+        const auto current = RHINE_RELEASE_BUILD ? AppIdentity::currentVersion() : QString();
         const auto release = selectRelease(document.object(), platformAsset(), current, &error);
         // 重新检查成功后才替换旧信息，网络失败仍保留先前已确认的发布信息。
         m_release = release;

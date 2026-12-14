@@ -161,14 +161,14 @@ bool AudioResampler::bypass() const {
 bool AudioResampler::dithering() const {
     return d->dither;
 }
-bool AudioResampler::configure(const QAudioFormat &input, const QAudioFormat &output) {
+bool AudioResampler::configure(const QAudioFormat &input, const QAudioFormat &output, bool tuning432) {
     if (!input.isValid() || !output.isValid() || input.channelCount() > 32 || output.channelCount() > 32) {
         return false;
     }
     auto next = std::make_unique<Impl>();
     next->input = input;
     next->output = output;
-    next->direct = input == output;
+    next->direct = input == output && !tuning432;
     if (next->direct) {
         d = std::move(next);
         return true;
@@ -185,10 +185,13 @@ bool AudioResampler::configure(const QAudioFormat &input, const QAudioFormat &ou
     next->dither =
         (output.sampleFormat() == QAudioFormat::Int16 || output.sampleFormat() == QAudioFormat::UInt8) &&
         (input.sampleFormat() == QAudioFormat::Float || input.bytesPerSample() > output.bytesPerSample());
+    // 同时缩放两个整数采样率，精确表示 432/440，不改变设备格式。
+    const int sourceRate = tuning432 ? input.sampleRate() * 54 : input.sampleRate();
+    const int targetRate = tuning432 ? output.sampleRate() * 55 : output.sampleRate();
     if (lib.option(ctx, "in_chlayout", layout(input).constData(), 0) < 0 ||
         lib.option(ctx, "out_chlayout", layout(output).constData(), 0) < 0 ||
-        lib.integer(ctx, "in_sample_rate", input.sampleRate(), 0) < 0 ||
-        lib.integer(ctx, "out_sample_rate", output.sampleRate(), 0) < 0 ||
+        lib.integer(ctx, "in_sample_rate", sourceRate, 0) < 0 ||
+        lib.integer(ctx, "out_sample_rate", targetRate, 0) < 0 ||
         lib.integer(ctx, "in_sample_fmt", sampleType(input.sampleFormat()), 0) < 0 ||
         lib.integer(ctx, "out_sample_fmt", sampleType(output.sampleFormat()), 0) < 0 ||
         lib.integer(ctx, "filter_size", 64, 0) < 0 ||

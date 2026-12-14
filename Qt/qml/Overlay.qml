@@ -144,6 +144,13 @@ Item {
                 }
             }
             FileDialog {
+                id: impulseDialog
+                title: "导入脉冲响应"
+                fileMode: FileDialog.OpenFile
+                nameFilters: ["脉冲响应 (*.wav *.flac *.aif *.aiff *.irs)"]
+                onAccepted: rhine.importImpulse(selectedFile)
+            }
+            FileDialog {
                 id: pluginPackageDialog
                 objectName: "pluginPackageDialog"
                 title: "导入插件包"
@@ -158,6 +165,9 @@ Item {
             }
             Connections {
                 target: rhine
+                function onImpulseRequested() {
+                    pluginDialogs.openDialog(impulseDialog);
+                }
                 function onPluginPackageRequested() {
                     pluginDialogs.openDialog(pluginPackageDialog);
                 }
@@ -235,8 +245,10 @@ Item {
         acceptedButtons: Qt.AllButtons
         cursorShape: Qt.ArrowCursor
         onEntered: {
-            rhine.pointer("pointercancel", 0, 0);
-            rhine.pointer("pointerleave", 0, 0);
+            if (!inputLayer.pressed) {
+                rhine.pointer("pointercancel", 0, 0);
+                rhine.pointer("pointerleave", 0, 0);
+            }
         }
         onPressed: inputLayer.forceActiveFocus()
         onWheel: function (wheel) {
@@ -353,7 +365,21 @@ Item {
                         }
                     }
                 }
+                Loader {
+                    anchors.fill: parent
+                    active: hitItem.modelData.toolbar === true
+                    sourceComponent: Rectangle {
+                        radius: 9
+                        color: rhine.state.dark ? "#ffffff" : "#131c18"
+                        opacity: hitMouse.pressed ? 0.16 : hitMouse.containsMouse ? 0.09 : 0
+                        Behavior on opacity {
+                            enabled: !rhine.state.reduced
+                            NumberAnimation { duration: 100 }
+                        }
+                    }
+                }
                 MouseArea {
+                    id: hitMouse
                     anchors.fill: parent
                     enabled: !hitItem.radioOption
                     hoverEnabled: true
@@ -958,7 +984,7 @@ Item {
                 }
                 return rhine.state.dark ? "#aeb6a5" : "#60685a";
             }
-            text: "搜索设置"
+            text: rhine.state.modal === "tuning" ? "搜索调音选项" : "搜索设置"
         }
         TapHandler {
             enabled: overlay.compactLayout
@@ -991,7 +1017,11 @@ Item {
             clip: true
             selectByMouse: true
             maximumLength: 200
-            Accessible.name: "搜索设置"
+            Accessible.name: rhine.state.modal === "tuning" ? "搜索调音选项" : "搜索设置"
+            onVisibleChanged: {
+                if (visible && pageFocused)
+                    forceActiveFocus();
+            }
             onTextEdited: rhine.settingsSearch(text)
             onPageTextChanged: {
                 if (text !== pageText)

@@ -123,6 +123,14 @@ struct SettingDescriptor {
     QString customRenderer;
     double customHeight = 0;
     QString help;
+
+    // 紧凑布局共用一处说明栏，同时保留效果说明和生效时间。
+    QString compactNote() const {
+        if (!showDescription || description.isEmpty()) {
+            return restartHint;
+        }
+        return restartHint.isEmpty() ? description : description + QStringLiteral(" ") + restartHint;
+    }
 };
 
 struct SettingsSection {

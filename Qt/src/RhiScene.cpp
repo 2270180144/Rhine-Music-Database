@@ -14,6 +14,8 @@
 #include "render/MetalFramePresentation.h"
 #include "render/FrameGenerationHistory.h"
 #include "render/MetalTemporalResolve.h"
+#else
+#include "render/ScenePostProcess.h"
 #endif
 #include "render/ArchiveHudLabel.h"
 #include "render/ArchiveTextReveal.h"
@@ -25,7 +27,6 @@
 #include "render/MotionPass.h"
 #include "render/RenderModePolicy.h"
 #include "render/RenderPolicy.h"
-#include "render/ScenePostProcess.h"
 #include "render/VulkanResourceProbe.h"
 #include "render/VulkanResourcePolicy.h"
 #include "render/MemoryProbe.h"

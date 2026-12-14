@@ -1,14 +1,15 @@
 #include "fg/FgConfig.h"
 #include "Host.h"
+#if RHINE_DSP
+#include "DspSettings.h"
+#endif
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
 #endif
 #include "ProviderRegistry.h"
-#include "PluginInstaller.h"
+#include "MusicProviders.h"
+#include "AccountService.h"
 #include "AppStorage.h"
-#ifdef Q_OS_WIN
-#include "WindowsBridgeProxy.h"
-#endif
 #ifdef Q_OS_MACOS
 #include "MacMenuBarSettings.h"
 #endif
@@ -21,7 +22,6 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
-#include <QProcess>
 #include <QFutureWatcher>
 #include <QThread>
 #include <QGuiApplication>
@@ -412,245 +412,32 @@ static bool isDiskCachePayload(const QJsonValue &value, int depth = 0) {
     }
     return true;
 }
-// 按路由隔离插件的缓存、限流和账号范围；provider 由 Registry/路由段解析。
-static QString routeProvider(const QString &route) {
-    if (route.startsWith("/native/") || route.startsWith("/plugin/")) {
-        const auto id = route.section('/', 2, 2);
-        return id.isEmpty() ? QStringLiteral("other") : id;
-    }
-    const auto id = ProviderRegistry::instance().providerForRoute(route);
-    return id.isEmpty() ? QStringLiteral("other") : id;
-}
-
-namespace {
-QJsonValue jsonValueAt(const QJsonObject &root, const QString &path) {
-    QJsonValue value(root);
-    for (const auto &part : path.split('.', Qt::SkipEmptyParts)) {
-        if (!value.isObject()) {
-            return {};
-        }
-        value = value.toObject().value(part);
-    }
-    return value;
-}
-
-void setJsonPath(QJsonObject &root, const QStringList &parts, int index, const QJsonValue &value) {
-    if (index >= parts.size()) {
-        return;
-    }
-    if (index == parts.size() - 1) {
-        root[parts[index]] = value;
-        return;
-    }
-    auto child = root[parts[index]].toObject();
-    setJsonPath(child, parts, index + 1, value);
-    root[parts[index]] = child;
-}
-
-bool nonEmptyJson(const QJsonValue &value) {
-    if (value.isString()) {
-        return !value.toString().isEmpty();
-    }
-    if (value.isArray()) {
-        return !value.toArray().isEmpty();
-    }
-    if (value.isObject()) {
-        return !value.toObject().isEmpty();
-    }
-    return !value.isUndefined() && !value.isNull();
-}
-
-bool authPredicateMatches(const QJsonObject &predicate, const QJsonObject &cookies,
-                          const QJsonObject &secrets, const QString &variant) {
-    if (predicate["allOf"].isArray()) {
-        for (const auto &value : predicate["allOf"].toArray()) {
-            if (!value.isObject() || !authPredicateMatches(value.toObject(), cookies, secrets, variant)) {
-                return false;
-            }
-        }
-        return !predicate["allOf"].toArray().isEmpty();
-    }
-    if (predicate["anyOf"].isArray()) {
-        for (const auto &value : predicate["anyOf"].toArray()) {
-            if (value.isObject() && authPredicateMatches(value.toObject(), cookies, secrets, variant)) {
-                return true;
-            }
-        }
-        return false;
-    }
-    if (predicate["cookie"].isString()) {
-        const auto value = cookies.value(predicate["cookie"].toString());
-        return predicate["nonEmpty"].toBool(true) ? nonEmptyJson(value) : value.isString();
-    }
-    if (predicate["secret"].isString()) {
-        auto path = predicate["secret"].toString();
-        path.replace("$variant", variant);
-        const auto value = jsonValueAt(secrets, path);
-        const auto kind = predicate["kind"].toString();
-        if (kind == "string") {
-            return value.isString();
-        }
-        if (kind == "number") {
-            return value.isDouble();
-        }
-        if (kind == "positiveInteger") {
-            return value.isDouble() && value.toDouble() > 0 &&
-                   std::floor(value.toDouble()) == value.toDouble();
-        }
-        if (kind == "object") {
-            return value.isObject();
-        }
-        if (kind == "array") {
-            return value.isArray();
-        }
-        return predicate["nonEmpty"].toBool(true) ? nonEmptyJson(value) : !value.isUndefined();
-    }
-    return false;
-}
-
-bool authMatches(const QString &provider, const QJsonObject &cookies, const QJsonObject &secrets,
-                 const QString &variant) {
-    const auto policy = ProviderRegistry::instance().credentialPolicy(provider);
-    const auto anyOf = policy["auth"].toObject()["anyOf"].toArray();
-    for (const auto &value : anyOf) {
-        if (value.isObject() && authPredicateMatches(value.toObject(), cookies, secrets, variant)) {
-            return true;
-        }
-    }
-    return false;
-}
-}
-
-/**
- * 旧版扁平 cookie jar 按插件 manifest 的 credentials.legacy 映射迁移一次。
- * 未匹配的键保留在 credentials.legacy，插件随后安装时仍可继续迁移。
- */
 QJsonObject Host::migrateCredential(const QJsonObject &legacy) {
-    QJsonObject providers;
-    QJsonObject pending;
-    if (legacy["version"].toInt() == 2 && legacy["providers"].isObject()) {
-        providers = legacy["providers"].toObject();
-        pending = legacy["legacy"].toObject();
-    } else {
-        for (auto it = legacy.begin(); it != legacy.end(); ++it) {
-            if (it.key() != "version" && it.key() != "providers") {
-                pending.insert(it.key(), it.value());
-            }
-        }
-    }
-    const auto apply = [&](const QString &id, bool defaults) {
-        const auto policy = ProviderRegistry::instance().credentialPolicy(id)["legacy"].toObject();
-        if (policy["default"].toBool() != defaults) {
-            return;
-        }
-        const auto cookieMap = policy["cookies"].toObject();
-        const auto secretMap = policy["secrets"].toObject();
-        auto entry = providers.value(id).toObject();
-        auto cookies = entry["cookies"].toObject();
-        auto secrets = entry["secrets"].toObject();
-        bool changed = false;
-        if (!defaults) {
-            for (auto it = cookieMap.begin(); it != cookieMap.end(); ++it) {
-                if (pending.contains(it.key())) {
-                    cookies.insert(it.value().toString(), pending.take(it.key()));
-                    changed = true;
-                }
-            }
-            for (auto it = secretMap.begin(); it != secretMap.end(); ++it) {
-                if (pending.contains(it.key())) {
-                    const auto value = pending.take(it.key());
-                    if (it.value().toString() == "$root" && value.isObject()) {
-                        const auto object = value.toObject();
-                        for (auto inner = object.begin(); inner != object.end(); ++inner) {
-                            secrets.insert(inner.key(), inner.value());
-                        }
-                    } else if (!it.value().toString().isEmpty()) {
-                        secrets.insert(it.value().toString(), value);
-                    }
-                    changed = true;
-                }
-            }
-        } else {
-            for (auto it = pending.begin(); it != pending.end();) {
-                if (it.key().startsWith("__")) {
-                    ++it;
-                    continue;
-                }
-                cookies.insert(it.key(), it.value());
-                it = pending.erase(it);
-                changed = true;
-            }
-        }
-        if (changed) {
-            entry["cookies"] = cookies;
-            if (!secrets.isEmpty()) {
-                entry["secrets"] = secrets;
-            }
-            providers[id] = entry;
-        }
-    };
-    // 显式映射优先，默认来源最后接收剩余扁平键，避免抢走其他来源的 cookie。
-    for (const auto &id : ProviderRegistry::instance().ids()) {
-        apply(id, false);
-    }
-    for (const auto &id : ProviderRegistry::instance().ids()) {
-        apply(id, true);
-    }
-    QJsonObject result{{"version", 2}, {"providers", providers}};
-    if (!pending.isEmpty()) {
-        result["legacy"] = pending;
-    }
-    return result;
+    return AccountService::migrateCredential(legacy);
 }
 
-/** v2 结构原样保存；旧版降级投影已移除。 */
 QJsonObject Host::storageCredential(const QJsonObject &credentials) {
-    return credentials;
+    return AccountService::storageCredential(credentials);
 }
 
-/** 返回单个插件可见的 cookie；secret 注入由 manifest credentials.inject 声明。 */
 QJsonObject Host::credentialCookies(const QJsonObject &credentials, const QString &provider,
-                                    const QString &variant) {
-    const auto entry = credentials["providers"].toObject()[provider].toObject();
-    auto cookies = entry["cookies"].toObject();
-    const auto secrets = entry["secrets"].toObject();
-    const auto inject = ProviderRegistry::instance().credentialPolicy(provider)["inject"].toObject();
-    for (auto it = inject.begin(); it != inject.end(); ++it) {
-        const auto rule = it.value().toObject();
-        auto path = rule["secret"].toString();
-        path.replace("$variant", variant);
-        const auto value = jsonValueAt(secrets, path);
-        if (value.isUndefined()) {
-            continue;
-        }
-        cookies[it.key()] = rule["object"].toBool() ? QJsonValue(value.toObject()) : value;
-    }
-    return cookies;
+                                   const QString &edition) {
+    return AccountService::credentialCookies(credentials, provider, edition);
 }
 
 Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConnection *connection,
            QString isolatedCachePath, CredentialStorage credentialStorage)
-    : QObject(parent), updater(test), root(path), offline(test), remote(test ? nullptr : connection),
+    : QObject(parent), root(path), offline(test), remote(test ? nullptr : connection),
       persistPlatformCredentials(!test && !connection && credentialStorage == CredentialStorage::Platform &&
                                  !qEnvironmentVariableIntValue("RHINE_DISABLE_PLATFORM_CREDENTIALS")),
       playbackOnly(service) {
-    const auto recovery = remote ? QString() : PluginInstaller::recover(pluginRoot());
-    refreshPluginCatalog();
-    if (!recovery.isEmpty()) {
-        marketplaceStatus = recovery;
-    }
-    provider = ProviderRegistry::instance().defaultId();
-    if (provider.isEmpty()) {
-        // core-only 时 local 也可能在 ids() 中排在最前；默认来源应优先非本地来源。
-        provider = ProviderRegistry::instance().fallbackId("local");
-    }
-    if (provider.isEmpty()) {
-        provider = ProviderRegistry::instance().fallbackId();
-    }
-    if (provider.isEmpty()) {
-        provider = "siren";
-    }
-    connect(&updater, &AppUpdater::changed, this, &Host::invalidate);
+    m_musicProviders = std::make_unique<MusicProviders>(root, remote, offline, provider, network, images);
+    auto &installer = m_musicProviders->installation();
+    connect(&installer, &PluginInstallSession::invalidated, this, &Host::invalidated);
+    connect(&installer, &PluginInstallSession::reloadRequested, this, &Host::reloadPlugins);
+    connect(&installer, &PluginInstallSession::pluginInstallConfirmation, this, &Host::pluginInstallConfirmation);
+    connect(&installer, &PluginInstallSession::pluginInstallFinished, this, &Host::pluginInstallFinished);
+    provider = m_musicProviders->defaultProvider();
     if (remote) {
         connect(remote, &PlaybackConnection::pluginRuntimeFailed, this, &Host::markPluginRuntimeFailure);
         connect(remote, &PlaybackConnection::storageInvalidated, this, [this] { clearNetworkImages(); });
@@ -744,58 +531,13 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
     }
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this,
             [this] { emit invalidated(); });
-    connect(&child, &BridgeProcess::started, this, [this] {
-#ifdef Q_OS_WIN
-        ++m_bridgeGeneration;
-#endif
-        const auto keys = pending.values();
-        pending.clear();
-        for (const auto &key : keys) {
-            send(key);
-        }
-    });
-    connect(&child, &BridgeProcess::errorOccurred, this, [this](BridgeProcess::ProcessError error) {
-        if (error != BridgeProcess::FailedToStart) {
-            return;
-        }
-        const auto keys = pending.values();
-        pending.clear();
-        for (const auto &key : keys) {
-            finish(key, {}, QStringLiteral("音乐服务组件缺失，请重新构建应用"));
-        }
-    });
-    connect(&child, &BridgeProcess::readyReadStandardOutput, this, [this] {
-        buffer += child.readAllStandardOutput();
-        if (buffer.size() >= 32 * 1024 * 1024) {
-            child.kill();
-            buffer.clear();
-            return;
-        }
-        qsizetype end;
-        while ((end = buffer.indexOf('\n')) >= 0) {
-            const auto line = buffer.left(end);
-            buffer.remove(0, end + 1);
-            const auto response = QJsonDocument::fromJson(line).object();
-#ifdef Q_OS_WIN
-            if (response["control"] == QLatin1String("systemProxy.resolve")) {
-                resolveBridgeProxy(response);
-                continue;
-            }
-#endif
-            const auto id = response["id"].toString();
-            if (pending.contains(id)) {
-                finish(pending.take(id), response);
-            }
-        }
-    });
-    connect(&child, &BridgeProcess::finished, this, [this] {
-#ifdef Q_OS_IOS
-        const bool disconnected = child.error() == BridgeProcess::TransportDisconnected;
-#endif
-        const auto keys = pending.values();
-        pending.clear();
-        buffer.clear();
-        for (const auto &key : keys) {
+    m_musicProviders->bind(this, {
+        .ready = [this](const QString &key) { send(key); },
+        .reply = [this](const QString &key, QJsonObject response, QString error) {
+            finish(key, std::move(response), std::move(error));
+        },
+        .stopped = [this](const QString &key, bool disconnected) {
+            Q_UNUSED(disconnected)
 #ifdef Q_OS_IOS
             auto request = flights.find(key);
             if (disconnected && request != flights.end() && !request->retriedAfterDisconnect &&
@@ -824,12 +566,12 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
                             finish(key, {}, QStringLiteral("音乐服务已退出，请重试"));
                         }
                     });
-                    continue;
+                    return;
                 }
             }
 #endif
             finish(key, {}, QStringLiteral("音乐服务已退出，请重试"));
-        }
+        },
     });
 }
 Host::~Host() {
@@ -837,7 +579,7 @@ Host::~Host() {
     forgetCoverCacheGeneration(this);
 }
 int Host::lifetime(const QString &route) {
-    const auto service = routeProvider(route);
+    const auto service = MusicProviders::routeProvider(route);
     if (service.isEmpty() || service == "other") {
         return 0;
     }
@@ -928,7 +670,7 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
         if (route.startsWith("/native/")) {
             operationCode = operation == "preview" ? 2 : 1;
         }
-        const int requestProvider = ProviderRegistry::instance().diagnosticsOrdinal(routeProvider(route), 0);
+        const int requestProvider = ProviderRegistry::instance().diagnosticsOrdinal(MusicProviders::routeProvider(route), 0);
         recordPlaybackDiagnostic(
             "request-start",
             {{"requestSerial", serial}, {"operation", operationCode}, {"provider", requestProvider}});
@@ -966,9 +708,9 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
             callback(response, error);
         };
     }
-    const auto service = routeProvider(route);
+    const auto service = MusicProviders::routeProvider(route);
     const auto scopedCookies = cookieSlice(service);
-    const auto scopedSecrets = secretsFor(service);
+    const auto scopedSecrets = AccountService::secretsFor(credentials, service);
     const auto scope = (scopedCookies.isEmpty() && scopedSecrets.isEmpty())
                            ? QStringLiteral("guest")
                            : hash(QJsonDocument(scopedCookies).toJson(QJsonDocument::Compact) +
@@ -1064,30 +806,6 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
     dispatchRequest(key);
 }
 
-#ifdef Q_OS_WIN
-void Host::resolveBridgeProxy(const QJsonObject &message) {
-    const auto id = message["proxyRequestId"].toInteger(-1);
-    if (id < 0) {
-        return;
-    }
-    // A PAC lookup can take seconds. Keep both GUI and playback IPC responsive while Windows resolves it.
-    auto *watcher = new QFutureWatcher<QJsonObject>(this);
-    connect(watcher, &QFutureWatcher<QJsonObject>::finished, this,
-            [this, watcher, id, generation = m_bridgeGeneration] {
-                watcher->deleteLater();
-                if (generation != m_bridgeGeneration || child.state() != QProcess::Running) {
-                    return;
-                }
-                auto reply = watcher->result();
-                reply.insert("control", QStringLiteral("systemProxy.resolved"));
-                reply.insert("proxyRequestId", id);
-                child.write(QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n');
-            });
-    watcher->setFuture(QtConcurrent::run(WindowsBridgeProxy::resolve,
-                                         QUrl(message["url"].toString(), QUrl::StrictMode)));
-}
-#endif
-
 void Host::dispatchRequest(const QString &key) {
     const auto route = flights.value(key).route;
     const auto operation = route.section('/', 3, 3);
@@ -1107,7 +825,7 @@ void Host::pump() {
         return;
     }
     active = queue.dequeue();
-    const auto service = routeProvider(flights[active].route);
+    const auto service = MusicProviders::routeProvider(flights[active].route);
     if (blockedUntil[service] > QDateTime::currentMSecsSinceEpoch()) {
         const auto key = active;
         QTimer::singleShot(0, this, [=, this] {
@@ -1140,97 +858,31 @@ void Host::send(QString key) {
         });
         return;
     }
-    if (child.state() == BridgeProcess::NotRunning) {
-        temporary = std::make_unique<QTemporaryDir>(AppStorage::temporaryDirectory() + "/rhine-music-XXXXXX");
-        if (!temporary->isValid()) {
-            finish(key, {}, "无法创建音乐服务临时目录");
-            return;
-        }
-        const auto installedPlugins = pluginRoot();
-        const auto userPlugins = QFileInfo(installedPlugins).isSymLink() ? QString() : installedPlugins;
-#if RHINE_MOBILE
-        // 移动端由进程内的 Node 运行时执行同一个 worker，路径必须是真实文件系统路径。
-        pending.insert(work.id, key);
-        child.start(root, temporary->path(),
-                    {{"RHINE_USER_PLUGINS", userPlugins},
-                     {"RHINE_DISABLED_PLUGINS", disabledPlugins().join(',')},
-                     {"RHINE_CLIENT_VERSION", PluginInstaller::clientVersion()},
-                     {"RHINE_PLATFORM", PluginInstaller::platform()}});
-        return;
-#else
-        QProcessEnvironment env;
-#ifdef Q_OS_WIN
-        const auto system = QProcessEnvironment::systemEnvironment();
-        for (const auto &name : {"SystemRoot", "WINDIR"}) {
-            if (system.contains(name)) {
-                env.insert(name, system.value(name));
-            }
-        }
-        env.insert("PATH", system.value("SystemRoot") + "/System32");
-        // 上游运行时的用户目录和临时目录也限定在绿色版目录，不继承旧版缓存位置。
-        env.insert("RHINE_WINDOWS_SYSTEM_PROXY", "1");
-        env.insert("USERPROFILE", AppStorage::dataDirectory());
-        env.insert("APPDATA", AppStorage::dataDirectory());
-        env.insert("LOCALAPPDATA", AppStorage::dataDirectory());
-        env.insert("TEMP", temporary->path());
-        env.insert("TMP", temporary->path());
-#else
-        env.insert("PATH", "/usr/bin:/bin");
-#endif
-        env.insert("TMPDIR", temporary->path());
-        env.insert("LANG", "en_US.UTF-8");
-        env.insert("RHINE_USER_PLUGINS", userPlugins);
-        env.insert("RHINE_DISABLED_PLUGINS", disabledPlugins().join(','));
-        env.insert("RHINE_CLIENT_VERSION", PluginInstaller::clientVersion());
-        env.insert("RHINE_PLATFORM", PluginInstaller::platform());
-        child.setProcessEnvironment(env);
-        // 子进程的工作目录改到应用自己的系统临时目录
-        child.setWorkingDirectory(temporary->path());
-        child.setStandardErrorFile(BridgeProcess::nullDevice());
-        // 平台选择放在宏调用外，避免 MSVC 将条件编译指令当作宏参数。
-#ifdef Q_OS_WIN
-        const auto nodeName = QStringLiteral("node.exe");
-#else
-        const auto nodeName = QStringLiteral("node");
-#endif
-        pending.insert(work.id, key);
-        child.start(root + "/MusicBridge/" + nodeName, {root + "/MusicBridge/worker.cjs"});
-#endif
+    const auto state = m_musicProviders->begin(work.id, key);
+    if (state == MusicProviders::RequestState::Failed) {
+        finish(key, {}, "无法创建音乐服务临时目录");
         return;
     }
-    if (child.state() == BridgeProcess::Starting) {
-        pending.insert(work.id, key);
+    if (state == MusicProviders::RequestState::Waiting) {
         return;
     }
-    pending.insert(work.id, key);
-    const auto service = routeProvider(work.route);
+    const auto service = MusicProviders::routeProvider(work.route);
     const auto serviceVariant = variantFor(service);
     // 排队期间可能完成登录/设备注册；发送前重新读取最新凭据切片。
     work.cookies = cookieSlice(service);
-    const auto dataDir = AppStorage::dataDirectory() + "/plugin-data/" + service;
-    QDir().mkpath(dataDir);
-    QJsonObject env;
-    const auto runtimeEnv = ProviderRegistry::instance().runtimeConfig(service)["env"].toObject();
-    for (auto it = runtimeEnv.begin(); it != runtimeEnv.end(); ++it) {
-        auto value = it.value().toString();
-        value.replace("$variant", serviceVariant);
-        value.replace("$dataDir", dataDir);
-        env.insert(it.key(), value);
-    }
     QJsonObject envelope{
         {"id", work.id},
         {"route", work.route},
         {"params", work.params},
         {"cookies", work.cookies},
-        {"env", env},
-        {"authenticated", authMatches(service, work.cookies, secretsFor(service), serviceVariant)}};
+        {"authenticated", AccountService::authMatches(service, work.cookies, AccountService::secretsFor(credentials, service), serviceVariant)}};
     if (audioDiagnosticsEnabled && work.route.startsWith("/native/") &&
         QStringList{"playback", "preview"}.contains(work.route.section('/', 3, 3))) {
         envelope["_collectPlaybackDiagnostics"] = true;
     }
-    child.write(QJsonDocument(envelope).toJson(QJsonDocument::Compact) + '\n');
+    m_musicProviders->send(service, serviceVariant, std::move(envelope));
     QTimer::singleShot(30000, this, [=, this] {
-        if (pending.remove(work.id)) {
+        if (m_musicProviders->expire(work.id)) {
             finish(key, {}, "音乐请求超时，请重试");
         }
     });
@@ -1240,7 +892,7 @@ void Host::finish(QString key, QJsonObject response, QString error) {
         return;
     }
     const auto work = flights.take(key);
-    const auto service = routeProvider(work.route);
+    const auto service = MusicProviders::routeProvider(work.route);
     const auto failure = response.take("_pluginLoadFailure").toObject();
     if (failure["provider"] == service && failure["errorKey"] == "plugin.load-failed") {
         markPluginRuntimeFailure(service, failure["message"].toString());
@@ -1250,18 +902,18 @@ void Host::finish(QString key, QJsonObject response, QString error) {
         ProviderRegistry::instance().credentialPolicy(service)["responseSecrets"].toObject();
     bool secretsChanged = false;
     if (!responseSecrets.isEmpty() && !work.waiters.isEmpty() && work.waiters.first().epoch == epoch) {
-        auto secrets = secretsFor(service);
+        auto secrets = AccountService::secretsFor(credentials, service);
         for (auto it = responseSecrets.begin(); it != responseSecrets.end(); ++it) {
             if (!response.contains(it.key())) {
                 continue;
             }
             auto path = it.value().toString();
             path.replace("$variant", variantFor(service));
-            setJsonPath(secrets, path.split('.', Qt::SkipEmptyParts), 0, response[it.key()]);
+            AccountService::setSecret(secrets, path, response[it.key()]);
             secretsChanged = true;
         }
         if (secretsChanged) {
-            setSecretsFor(service, secrets);
+            AccountService::setSecretsFor(credentials, service, secrets);
             saveCredential();
         }
     }
@@ -1285,7 +937,7 @@ void Host::finish(QString key, QJsonObject response, QString error) {
     if (cacheSeconds || work.route == "/song/url" || work.route == "/song/url/v1" || commentRequest) {
         const auto message = body["message"].toString(body["msg"].toString());
         if (QList<int>{405, 429, 509}.contains(code) || message.contains("频繁")) {
-            blockedUntil[routeProvider(work.route)] =
+            blockedUntil[MusicProviders::routeProvider(work.route)] =
                 QDateTime::currentMSecsSinceEpoch() + qMax(120000LL, qint64(body["retryAfterMs"].toDouble()));
         }
         if (work.cacheRevision == metadataRevision && cacheSeconds && error.isEmpty() &&
@@ -1350,7 +1002,7 @@ void Host::acceptCookies(QString json, int responseEpoch, QString credentialKey,
     }
     Q_UNUSED(credentialKey)
     bool changed = false;
-    auto cookies = cookiesFor(target);
+    auto cookies = AccountService::cookiesFor(credentials, target);
     for (auto line : QJsonDocument::fromJson(json.toUtf8()).array()) {
         for (auto cookie : QNetworkCookie::parseCookies(line.toString().toUtf8())) {
             const auto name = QString::fromUtf8(cookie.name());
@@ -1360,10 +1012,10 @@ void Host::acceptCookies(QString json, int responseEpoch, QString credentialKey,
         }
     }
     if (changed) {
-        setCookiesFor(target, cookies);
+        AccountService::setCookiesFor(credentials, target, cookies);
     }
     // 登录/刷新后的 cookie 或 secret 更新才落盘；guest cookie 不污染账号存储。
-    if (changed && authMatches(target, cookies, secretsFor(target), variantFor(target))) {
+    if (changed && AccountService::authMatches(target, cookies, AccountService::secretsFor(credentials, target), variantFor(target))) {
         saveCredential();
     }
 }
@@ -1384,7 +1036,7 @@ bool Host::hasCredential(QString value) const {
     if (!ProviderRegistry::instance().contains(value)) {
         return false;
     }
-    return authMatches(value, cookiesFor(value), secretsFor(value), variantFor(value));
+    return AccountService::authMatches(value, AccountService::cookiesFor(credentials, value), AccountService::secretsFor(credentials, value), variantFor(value));
 }
 /**
  * 登录成功、重置登录或切换账号后作废所有旧代数请求；
@@ -1398,36 +1050,6 @@ void Host::bumpEpoch() {
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     cancelAppleTransition();
 #endif
-}
-QJsonObject Host::cookiesFor(const QString &value) const {
-    return credentials["providers"].toObject()[value].toObject()["cookies"].toObject();
-}
-void Host::setCookiesFor(const QString &value, const QJsonObject &cookies) {
-    if (!credentials.contains("version")) {
-        credentials["version"] = 2;
-    }
-    auto providers = credentials["providers"].toObject();
-    auto entry = providers[value].toObject();
-    entry["cookies"] = cookies;
-    providers[value] = entry;
-    credentials["providers"] = providers;
-}
-QJsonObject Host::secretsFor(const QString &value) const {
-    return credentials["providers"].toObject()[value].toObject()["secrets"].toObject();
-}
-void Host::setSecretsFor(const QString &value, const QJsonObject &secrets) {
-    if (!credentials.contains("version")) {
-        credentials["version"] = 2;
-    }
-    auto providers = credentials["providers"].toObject();
-    auto entry = providers[value].toObject();
-    if (secrets.isEmpty()) {
-        entry.remove("secrets");
-    } else {
-        entry["secrets"] = secrets;
-    }
-    providers[value] = entry;
-    credentials["providers"] = providers;
 }
 QJsonObject Host::cookieSlice(const QString &value) const {
     return credentialCookies(credentials, value, variantFor(value));
@@ -1522,17 +1144,89 @@ void Host::setProviderVariant(QString variant) {
     images.clear();
     thumbnailImages.clear();
     coverFlights.clear();
-    if (child.state() != BridgeProcess::NotRunning) {
-        child.kill();
-        child.waitForFinished(1000);
+    m_musicProviders->restartOnNextRequest();
+}
+// 保留现有 UI 和 IPC 入口，安装状态和异步生命周期均由来源服务持有。
+QJsonArray Host::pluginManagerState() const {
+    return m_musicProviders->installation().pluginManagerState();
+}
+
+QJsonObject Host::pluginDetail(QString id) const {
+    return m_musicProviders->installation().pluginDetail(id);
+}
+
+QJsonObject Host::pluginMarketplaceState() const {
+    return m_musicProviders->installation().pluginMarketplaceState();
+}
+
+void Host::checkPluginUpdates() {
+    m_musicProviders->installation().checkPluginUpdates();
+}
+
+void Host::refreshPluginMarketplace() {
+    m_musicProviders->installation().refreshPluginMarketplace();
+}
+
+QString Host::installMarketplacePlugin(QString id) {
+    return m_musicProviders->installation().installMarketplacePlugin(id);
+}
+
+bool Host::pluginEnabled(QString id) const {
+    return m_musicProviders->catalog().pluginEnabled(id);
+}
+
+bool Host::pluginSupportsLogin(const QString &id) const {
+    return m_musicProviders->catalog().pluginSupportsLogin(id);
+}
+
+bool Host::pluginUpdateAvailable(QString id) const {
+    return m_musicProviders->installation().pluginUpdateAvailable(id);
+}
+
+QString Host::setPluginEnabled(QString id, bool enabled) {
+    return m_musicProviders->installation().setPluginEnabled(id, enabled);
+}
+
+QString Host::rollbackPlugin(QString id) {
+    return m_musicProviders->installation().rollbackPlugin(id);
+}
+
+QString Host::uninstallPlugin(QString id) {
+    return m_musicProviders->installation().uninstallPlugin(id);
+}
+
+QString Host::importPluginPackage(const QUrl &url) {
+    return m_musicProviders->installation().importPluginPackage(url);
+}
+
+void Host::confirmPluginInstall() {
+    m_musicProviders->installation().confirmPluginInstall();
+}
+
+void Host::cancelPluginInstall() {
+    m_musicProviders->installation().cancelPluginInstall();
+}
+
+bool Host::pluginInstallPending() const {
+    return m_musicProviders->installation().pluginInstallPending();
+}
+
+QJsonObject Host::pluginCatalog() const {
+    return m_musicProviders->catalog().pluginCatalog();
+}
+
+void Host::markPluginRuntimeFailure(const QString &id, const QString &reason) {
+    const auto message = m_musicProviders->catalog().markPluginRuntimeFailure(id, reason);
+    if (!message.isEmpty()) {
+        emit pluginRuntimeFailed(id, message);
+        emit invalidated();
     }
 }
+
 void Host::reloadPlugins() {
-    refreshPluginCatalog(true);
-    updateMarketplaceComparisons();
-    if (!remote && child.state() != BridgeProcess::NotRunning) {
-        child.kill();
-        child.waitForFinished(1000);
+    m_musicProviders->reload();
+    if (!remote) {
+        m_musicProviders->restartOnNextRequest();
     }
     const auto variants = ProviderRegistry::instance().variants(provider);
     if (!variants.isEmpty()) {
@@ -1598,41 +1292,16 @@ void Host::logout() {
         return;
     }
     mediaControl("stop");
-    auto providers = credentials["providers"].toObject();
-    const auto variants = ProviderRegistry::instance().variants(provider);
-    if (variants.isEmpty()) {
-        providers.remove(provider);
-    } else {
-        // 变体凭据按 variant 分槽；退出当前变体不能清除同来源的其他变体登录态。
-        auto entry = providers.value(provider).toObject();
-        auto secrets = entry["secrets"].toObject();
-        secrets.remove(providerVariant);
-        entry["cookies"] = QJsonObject{};
-        if (secrets.isEmpty()) {
-            providers.remove(provider);
-        } else {
-            entry["secrets"] = secrets;
-            providers[provider] = entry;
-        }
-    }
-    credentials["providers"] = providers;
+    AccountService::logout(credentials, provider, providerVariant);
     ++epoch;
     // 结束进程同时关闭插件的长连接；其他来源的持久凭据仍保留。
-    if (child.state() != BridgeProcess::NotRunning) {
-        child.kill();
-        child.waitForFinished(1000);
-    }
+    m_musicProviders->restartOnNextRequest();
     cache.clear();
     images.clear();
     thumbnailImages.clear();
     coverFlights.clear();
     if (!offline && persistPlatformCredentials) {
-        bool any = false;
-        for (auto it = providers.begin(); it != providers.end(); ++it) {
-            const auto entry = it.value().toObject();
-            any |= !entry["cookies"].toObject().isEmpty() || !entry["secrets"].toObject().isEmpty();
-        }
-        if (any) {
+        if (AccountService::hasStoredCredentials(credentials)) {
             saveCredential();
         } else {
             platformDeleteCredential();
@@ -1930,26 +1599,7 @@ QImage Host::image(const QString &key) const {
         }
         const auto provider = match.captured(1);
         const auto badge = match.captured(2);
-        const auto quality = ProviderRegistry::instance().descriptor(provider)["quality"].toObject();
-        auto relative = quality["badges"].toObject()[badge].toString();
-        if (relative.isEmpty()) {
-            relative = "assets/quality/" + badge + ".png";
-        }
-        if (!PluginInstaller::relativePath(relative)) {
-            return {};
-        }
-        const QStringList roots{AppStorage::dataDirectory() + "/plugins/" + provider,
-                                root + "/MusicBridge/local-plugins/" + provider};
-        QImage image;
-        for (const auto &base : roots) {
-            image = QImage(base + "/" + relative);
-            if (!image.isNull()) {
-                break;
-            }
-        }
-        if (image.isNull()) {
-            image = QImage(root + "/quality/" + provider + "-" + badge + ".png");
-        }
+        const auto image = m_musicProviders->qualityBadge(provider, badge);
         badges.insert(key, new QImage(image), 32);
         return image;
     }
@@ -2024,6 +1674,21 @@ void Host::ensureAudioPlayer() {
     }
     audio = std::make_unique<AudioPlayer>([this] { emit mediaChanged(); });
     audio->setAudioCache(m_audioCacheStore, m_audioCacheProxy.get());
+#if RHINE_DSP
+    // 播放服务是偏好的实际写入端，合并一次预设或一串滑动产生的多次写入。
+    auto *updateDsp = new QTimer(this);
+    updateDsp->setSingleShot(true);
+    connect(this, &Host::preferenceChanged, updateDsp, [updateDsp](const QString &key) {
+        if (key.startsWith("dsp-") && key != "dsp-fade" && key != "dsp-last-eq") {
+            updateDsp->start(80);
+        }
+    });
+    connect(updateDsp, &QTimer::timeout, this, [this] {
+        if (audio) {
+            audio->refreshDsp();
+        }
+    });
+#endif
     audio->diagnosticEvent = [this](const QString &event, const QJsonObject &values) {
         recordPlaybackDiagnostic(event, values);
     };
@@ -2369,6 +2034,26 @@ const QStringList &preferenceKeys() {
         "text-scale",
         "archive-mask-strength",
         "debug-mode",
+#if RHINE_DSP
+        "tuning-mode",
+        "dsp-eq",
+        "dsp-profile",
+        "dsp-fade",
+        "dsp-bypass",
+        "dsp-432",
+        "dsp-ir",
+        "dsp-ir-mix",
+        "dsp-convolver",
+        "dsp-last-eq",
+        "dsp-gain",
+        "dsp-low",
+        "dsp-mid",
+        "dsp-high",
+        "dsp-crossfeed",
+        "dsp-space",
+        "dsp-compressor",
+        "dsp-limiter",
+#endif
         "audio-exclusive",
         "graphics-backend",
         "mv-auto",
@@ -2394,7 +2079,9 @@ const QStringList &preferenceKeys() {
         "fsr-sharpness",
         "fg",
         "close-behavior",
+#if RHINE_UPDATER
         "auto-update",
+#endif
         "volume",
         "quality",
         "alternate-source",
@@ -2613,7 +2300,7 @@ QJsonObject Host::audioCacheSetLimit(qint64 limitMiB) {
 
 QString Host::cacheAccountScope(const QString &service) const {
     const auto cookies = cookieSlice(service);
-    const auto secrets = secretsFor(service);
+    const auto secrets = AccountService::secretsFor(credentials, service);
     if (cookies.isEmpty() && secrets.isEmpty() && !hasCredential(service)) {
         return QStringLiteral("guest");
     }
@@ -2625,12 +2312,21 @@ QString Host::cacheVariant(const QString &service) const {
 }
 
 QByteArray Host::cacheScopeIdentity(const QString &service) const {
-    const QJsonArray state{cookieSlice(service), secretsFor(service)};
+    const QJsonArray state{cookieSlice(service), AccountService::secretsFor(credentials, service)};
     return QCryptographicHash::hash(QJsonDocument(state).toJson(QJsonDocument::Compact),
                                     QCryptographicHash::Sha256);
 }
 
 bool Host::isPreferenceKey(const QString &key) {
+#if RHINE_DSP
+    if (key == "dsp-protect" || DspSettings::parameter(key)) {
+        return true;
+    }
+    if (key.startsWith("dsp-band-")) {
+        return std::any_of(DspSettings::frequencies.begin(), DspSettings::frequencies.end(),
+                           [&](int hz) { return DspSettings::bandKey(hz) == key; });
+    }
+#endif
     if (preferenceKeys().contains(key)) {
         return true;
     }
@@ -2689,19 +2385,9 @@ void Host::shutdown() {
     audio.reset();
     m_audioCacheProxy.reset();
     m_audioCacheStore.reset();
-    disconnect(&child, nullptr, this, nullptr);
-    child.closeWriteChannel();
-    if (child.state() != BridgeProcess::NotRunning) {
-        child.terminate();
-        if (!child.waitForFinished(2000)) {
-            child.kill();
-            child.waitForFinished(2000);
-        }
-    }
+    m_musicProviders->shutdown(this);
     flights.clear();
-    pending.clear();
     queue.clear();
-    temporary.reset();
 }
 
 /** 性能面板按需开启解码统计，网络只读取系统公开的枚举状态，不枚举地址或网络名称。 */
@@ -2727,8 +2413,7 @@ QJsonObject Host::playbackSnapshot() const {
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     values["transitionPreparation"] = int(appleTransitionPreparation);
 #endif
-    values["bridgeState"] = int(child.state());
-    values["bridgeError"] = int(child.error());
+    m_musicProviders->appendDiagnostics(values);
     const auto *information = QNetworkInformation::instance();
     if (information) {
         if (information->supports(QNetworkInformation::Feature::Reachability)) {

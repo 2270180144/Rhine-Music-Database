@@ -28,6 +28,11 @@ struct SectionModel {
 };
 
 struct Model {
+    QString impulseName;
+    QString autoEqName, autoEqDetails;
+    bool confirmTuningReset = false;
+    double autoEqGain = 0;
+    QString lastEq;
     QRectF viewport;
     double scroll = 0;
     double textScale = 1;
