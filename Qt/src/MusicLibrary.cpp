@@ -235,6 +235,14 @@ void MusicLibrary::reloadPluginState() {
     cancelLogin();
     ++m_generation;
     ++m_sourceGeneration;
+    m_archiveDetailRequest = 0;
+    for (auto &entry : m_archiveEntries) {
+        if (entry.loading || entry.refreshing || entry.request != 0) {
+            entry.loading = false;
+            entry.refreshing = false;
+            entry.request = 0;
+        }
+    }
     ++m_selectionGeneration;
     ++m_directoryGeneration;
     ++m_wikiGeneration;

@@ -1506,6 +1506,52 @@ bool checkPluginReloadExpiredAccount(const QString &root, const QJsonObject &con
     return true;
 }
 
+/** 插件重载作废在途详情请求时，必须清理条目的加载标记，避免后续归档加载卡死。 */
+bool checkPluginReloadClearsInflightArchiveLoad(const QString &root, const QJsonObject &content) {
+    Host host(root, true);
+    auto &registry = ProviderRegistry::instance();
+    QJsonArray previous;
+    for (const auto &id : registry.ids()) {
+        const auto manifest = registry.manifest(id);
+        if (!manifest.isEmpty()) {
+            previous.append(QJsonObject{{"manifest", manifest}});
+        }
+    }
+    const auto restoreRegistry = qScopeGuard([&] { registry.load(root, previous); });
+    const QString id = "reload-inflight-test";
+    auto manifests = previous;
+    QJsonObject manifest{{"id", id}};
+    manifest["display"] = QJsonObject{{"name", id}};
+    manifest["capabilities"] = QJsonObject{};
+    manifests.append(QJsonObject{{"manifest", manifest}});
+    registry.load(root, manifests);
+
+    MusicLibrary music(&host, content);
+    music.provider = music.api.provider = id;
+    music.frame["mode"] = "archive";
+    music.lists[2] = QJsonArray{QJsonObject{{"kind", "playlist"}, {"id", "pl-1"}, {"key", "playlist:pl-1"},
+                                            {"title", "歌单A"}, {"provider", id}, {"trackCount", 1}}};
+    music.refreshArchive();
+    const auto beforeCols = music.archiveColumns();
+    const bool anyLoadingBefore = std::any_of(beforeCols.cbegin(), beforeCols.cend(),
+                                              [](const auto &col) { return col.loading; });
+    if (!anyLoadingBefore) {
+        qCritical() << "Expected an in-flight archive load before plugin reload";
+        return false;
+    }
+    music.reloadPluginState();
+    const auto afterCols = music.archiveColumns();
+    const bool anyLoadingAfter = std::any_of(afterCols.cbegin(), afterCols.cend(),
+                                             [](const auto &col) { return col.loading; });
+    if (anyLoadingAfter || music.directoryLoading) {
+        qCritical() << "Stale archive loading state remained after plugin reload:"
+                    << "anyLoadingAfter=" << anyLoadingAfter
+                    << "directoryLoading=" << music.directoryLoading;
+        return false;
+    }
+    return true;
+}
+
 bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     if (!PlatformFeatures::PagedSongDetail) {
         return true;
@@ -12769,6 +12815,10 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--plugin-reload-expired-account")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkPluginReloadExpiredAccount(root, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--plugin-reload-inflight-archive")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkPluginReloadClearsInflightArchiveLoad(root, content) ? 0 : 1;
     }
     if (application.arguments().contains("--album-scroll-rail")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
