@@ -101,6 +101,10 @@ SystemFormat systemFormat(const QByteArray &deviceId, bool isDefault) {
         stream.mFormatID != kAudioFormatLinearPCM) {
         return result;
     }
+    if (!(stream.mFormatFlags & kAudioFormatFlagIsFloat) &&
+        (stream.mFormatFlags & kAudioFormatFlagIsSignedInteger)) {
+        result.integerBits = int(stream.mBitsPerChannel);
+    }
     auto &format = result.format;
     format.setSampleRate(qRound(stream.mSampleRate));
     format.setChannelCount(int(stream.mChannelsPerFrame));

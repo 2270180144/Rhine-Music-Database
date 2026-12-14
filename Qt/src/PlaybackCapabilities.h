@@ -7,21 +7,27 @@ struct PlaybackCapabilities {
     bool qtPcmOutput = false;
     bool automaticTransition = false;
     bool exclusiveOutput = false;
+    bool dsp = false;
 
     static PlaybackCapabilities qtBackend(const QString &backend) {
         if (!backend.isEmpty() && backend != "ffmpeg") {
             return {};
         }
 #ifdef Q_OS_WIN
-        return {.qtPcmOutput = true, .automaticTransition = true, .exclusiveOutput = true};
+        return {.qtPcmOutput = true, .automaticTransition = true, .exclusiveOutput = true, .dsp = bool(RHINE_DSP)};
 #else
         return {.qtPcmOutput = true};
 #endif
     }
 
+    static bool tuningAvailable() {
+        static const bool enabled = configured().dsp;
+        return enabled;
+    }
+
     static PlaybackCapabilities configured() {
         if constexpr (PlatformFeatures::NativeAppleAudio) {
-            return {.automaticTransition = true};
+            return {.automaticTransition = true, .dsp = bool(RHINE_DSP)};
         }
         return qtBackend(qEnvironmentVariable("QT_MEDIA_BACKEND"));
     }

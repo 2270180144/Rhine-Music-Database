@@ -33,7 +33,7 @@ class MusicPlayer : public QObject {
     /// 按钮图标与点击动作必须按同一意图判断，否则缓冲期间点「暂停」会发出恢复命令。
     bool playIntent() const;
     void toggle();
-    void setPaused(bool paused);
+    void setPaused(bool paused, bool manual = false, bool toggleIntent = false);
     /// 加载中按过暂停：加载完成后要保持暂停，任务栏「暂停加载」靠它判断是否已生效。
     /// 服务模式下暂停意图由服务持有，本地字段不会随快照更新，必须读快照里的
     /// preparingPlayback，否则「暂停加载」永远算不生效。

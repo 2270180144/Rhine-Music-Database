@@ -303,6 +303,12 @@ jobs:
         with:
           path: generated/dxc
           key: ${{ steps.dxc-cache.outputs.cache-primary-key }}
+      - name: Prepare Windows DSP compiler
+        if: runner.os == 'Windows'
+        run: rustup target add x86_64-pc-windows-msvc
+      - name: Prepare Apple DSP compiler
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin
       - name: Build application
         run: npm run build
         env:
@@ -386,6 +392,8 @@ jobs:
           cache: true
       - name: Install build dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Prepare iOS DSP compiler
+        run: rustup target add aarch64-apple-ios
       - name: Build and audit unsigned IPA
         shell: bash
         run: |

@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.24)
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/Distribution.cmake")
 set(enabled)
-foreach(feature UPDATER SENTRY SQL_CACHE D3D12_BACKEND FIDELITYFX)
+foreach(feature DSP UPDATER SENTRY SQL_CACHE D3D12_BACKEND FIDELITYFX)
     if(RHINE_ENABLE_${feature})
         list(APPEND enabled "${feature}")
     endif()

@@ -344,11 +344,15 @@ if(APPLE)
     enable_language(OBJCXX)
     set(CMAKE_OBJCXX_STANDARD 20)
 endif()
+if(RHINE_ENABLE_DSP)
+    include(cmake/RhineDsp.cmake)
+endif()
 # PCM output is shared by the playback service and hardware-independent regressions.
 add_library(
     RhineAudioOutput STATIC Qt/src/AudioOutputFormat.cpp Qt/src/AudioOutputFormat.h Qt/src/AudioResampler.cpp
                             Qt/src/AudioResampler.h Qt/src/AudioPcmOutput.cpp Qt/src/AudioPcmOutput.h)
 target_include_directories(RhineAudioOutput PUBLIC Qt/src)
+target_compile_definitions(RhineAudioOutput PUBLIC RHINE_DSP=$<BOOL:${RHINE_ENABLE_DSP}>)
 target_link_libraries(RhineAudioOutput PUBLIC Qt6::Core Qt6::Multimedia)
 if(IOS)
     target_sources(RhineAudioOutput PRIVATE Qt/src/AudioOutputFormatIOS.mm)
@@ -358,6 +362,10 @@ elseif(APPLE)
 elseif(WIN32)
     target_sources(RhineAudioOutput PRIVATE Qt/src/WindowsAudioOutput.cpp)
     target_link_libraries(RhineAudioOutput PRIVATE ole32 uuid avrt)
+    if(RHINE_ENABLE_DSP)
+        target_sources(RhineAudioOutput PRIVATE Qt/src/WindowsDsp.cpp)
+        target_link_libraries(RhineAudioOutput PRIVATE RhineDsp)
+    endif()
 endif()
 if(MSVC)
     target_compile_options(RhineAudioOutput PRIVATE /utf-8)
@@ -386,6 +394,12 @@ else()
     set(RHINE_SYSTEM_CORE RhinePlaybackCore)
 endif()
 add_library(RhineCore STATIC ${RHINE_CORE_SOURCES})
+if(RHINE_ENABLE_DSP)
+    target_sources(RhineCore PRIVATE Qt/src/AcousticTuning.cpp Qt/src/AcousticTuning.h
+                                    Qt/src/AutoEq.cpp Qt/src/AutoEq.h)
+    qt_add_resources(RhineCore "rhine_autoeq" PREFIX "/autoeq" BASE "vendor/flick/autoeq"
+        FILES vendor/flick/autoeq/autoeq_catalog.json vendor/flick/autoeq/index.md vendor/flick/autoeq/LICENSE)
+endif()
 if(RHINE_ENABLE_SENTRY)
     target_sources(${RHINE_SYSTEM_CORE} PRIVATE Qt/src/MusicPlayerTelemetry.cpp)
 endif()
@@ -774,9 +788,15 @@ if(APPLE)
         RhineApplePlayback STATIC
         Qt/src/AppleAudioPlayer.mm Qt/src/AppleTransitionPlan.mm Qt/src/TransitionPcm.cpp
         Qt/src/AppleTransitionMedia.cpp Qt/src/AppleTransitionAudio.mm)
+    target_compile_definitions(RhineApplePlayback PUBLIC RHINE_DSP=$<BOOL:${RHINE_ENABLE_DSP}>)
+    if(RHINE_ENABLE_DSP)
+        target_sources(RhineApplePlayback PRIVATE Qt/src/AppleDsp.mm)
+        target_link_libraries(RhineApplePlayback PRIVATE RhineDsp "-framework MediaToolbox")
+    endif()
     target_link_libraries(
         RhineApplePlayback
-        PRIVATE Qt6::Core
+        PRIVATE
+                Qt6::Core
                 Qt6::Network
                 Qt6::Multimedia
                 "-framework AVFoundation"
@@ -850,48 +870,34 @@ elseif(UNIX)
 else()
     message(FATAL_ERROR "Supported desktop platforms are macOS, Linux and Windows")
 endif()
-# Qt Creator 的普通构建也交付完整应用，不能依赖运行目录里的 output/resources。
-option(RHINE_PACKAGE_APP "Package resources and Qt libraries after a macOS CMake build" ON)
-if(APPLE
-   AND NOT IOS
-   AND RHINE_PACKAGE_APP)
-    find_program(RHINE_NPM_EXECUTABLE NAMES npm REQUIRED)
-    get_filename_component(RHINE_QT_KIT "${Qt6_DIR}/../../.." ABSOLUTE)
-    # 脚本、字体和场景数据改变时重新链接，确保 POST_BUILD 重新生成部署资源。
-    file(
-        GLOB_RECURSE
-        RHINE_RESOURCE_INPUTS
-        CONFIGURE_DEPENDS
-        "${CMAKE_CURRENT_SOURCE_DIR}/Resources/*"
-        "${CMAKE_CURRENT_SOURCE_DIR}/MusicBridge/client/*"
-        "${CMAKE_CURRENT_SOURCE_DIR}/MusicBridge/cantonese-data/*"
-        "${CMAKE_CURRENT_SOURCE_DIR}/Assets/*"
-        "${CMAKE_CURRENT_SOURCE_DIR}/scripts/*")
-    list(APPEND RHINE_RESOURCE_INPUTS "${CMAKE_CURRENT_SOURCE_DIR}/package.json"
-         "${CMAKE_CURRENT_SOURCE_DIR}/MusicBridge/worker.cjs"
-         "${CMAKE_CURRENT_SOURCE_DIR}/MusicBridge/lyrics-furigana.cjs"
-         "${CMAKE_CURRENT_SOURCE_DIR}/MusicBridge/lyrics-cantonese.cjs"
-         "${CMAKE_CURRENT_SOURCE_DIR}/MusicBridge/cantonese-dictionary.cjs"
-         "${CMAKE_CURRENT_SOURCE_DIR}/MusicBridge/package-lock.json")
-    set_property(
-        TARGET RhineMusicDatabase
-        APPEND
-        PROPERTY LINK_DEPENDS ${RHINE_RESOURCE_INPUTS})
-    add_custom_command(
-        TARGET RhineMusicDatabase
-        POST_BUILD
-        COMMAND "${RHINE_NPM_EXECUTABLE}" run package:cmake -- "$<TARGET_BUNDLE_DIR:RhineMusicDatabase>"
-                "${RHINE_QT_KIT}" "$<CONFIG>"
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        COMMENT "Packaging standalone music panel resources and Qt runtime"
-        VERBATIM)
-endif()
 qt_finalize_executable(RhineMusicDatabase)
-# 桌面回归包含子进程和桌面路径，移动端只构建正式应用。
+# 模拟器可单独构建静音回归，真机归档不包含测试程序。
+if(RHINE_ENABLE_DSP AND APPLE AND (NOT IOS OR CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator"))
+    add_executable(RhineAppleDspRegression Qt/tests/AppleDspChecks.mm)
+    target_link_libraries(RhineAppleDspRegression PRIVATE Qt6::Core RhineApplePlayback)
+    target_compile_options(RhineAppleDspRegression PRIVATE -fobjc-arc)
+    if(IOS)
+        # 模拟器回归只用 AVFoundation，避免导入桌面或真机 FFmpeg 插件。
+        set_target_properties(RhineAppleDspRegression PROPERTIES
+                              MACOSX_BUNDLE_GUI_IDENTIFIER "org.rhine.tests.AppleDsp"
+                              XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "org.rhine.tests.AppleDsp")
+        qt_import_plugins(RhineAppleDspRegression EXCLUDE Qt6::QFFmpegMediaPlugin)
+    endif()
+    set_target_properties(RhineAppleDspRegression PROPERTIES XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC YES)
+endif()
+# 其余回归依赖桌面路径。
 if(RHINE_MOBILE_PLATFORM)
     return()
 endif()
 enable_testing()
+if(RHINE_ENABLE_DSP)
+    add_executable(RhineDspRegression Qt/tests/DspChecks.cpp)
+    target_link_libraries(RhineDspRegression PRIVATE RhineDsp)
+    add_test(NAME qt_dsp_regression COMMAND RhineDspRegression)
+endif()
+if(TARGET RhineAppleDspRegression)
+    add_test(NAME qt_apple_dsp_regression COMMAND RhineAppleDspRegression)
+endif()
 qt_add_executable(RhineProviderRegression Qt/tests/ProviderChecks.cpp
                   Qt/src/ProviderRegistry.cpp Qt/src/AccountService.cpp)
 target_include_directories(RhineProviderRegression PRIVATE Qt/src)
@@ -1237,6 +1243,15 @@ if(WIN32 OR (APPLE AND NOT IOS) OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
                          PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 if(WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    if(RHINE_ENABLE_DSP)
+        find_program(RHINE_QMLTESTRUNNER qmltestrunner HINTS "${Qt6_DIR}/../../../bin" NO_DEFAULT_PATH)
+        if(RHINE_QMLTESTRUNNER)
+            add_test(NAME qt_tuning_input_regression COMMAND "${RHINE_QMLTESTRUNNER}"
+                     -input "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/qml/tst_TuningInput.qml")
+            set_tests_properties(qt_tuning_input_regression PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+        endif()
+    endif()
     # 设置表按进程缓存，各后端使用独立进程，无需打开音频设备。
     foreach(backend ffmpeg fallback)
         add_test(NAME qt_playback_settings_${backend} COMMAND RhineNativeHudRegression --playback-settings ${backend})
@@ -1401,9 +1416,11 @@ if(RHINE_FFX_VK_AVAILABLE AND TARGET Qt6::GuiPrivate)
     endif()
 endif()
 
-if(WIN32)
+if(WIN32 OR APPLE)
     target_sources(RhineAudioStreamRegression PRIVATE Qt/src/AppStorage.cpp)
     target_sources(RhineAudioOutputRegression PRIVATE Qt/src/AppStorage.cpp)
+endif()
+if(WIN32)
     target_include_directories(RhineAudioPlaybackRegression PRIVATE Qt/src)
     target_link_libraries(RhineAudioPlaybackRegression PRIVATE RhineAudioOutput)
 endif()

@@ -12,6 +12,7 @@ function(rhine_feature name description)
     endif()
 endfunction()
 
+rhine_feature(DSP "Build Rust DSP and acoustic tuning")
 rhine_feature(UPDATER "Build the GitHub release updater")
 rhine_feature(SENTRY "Build the official Sentry SDK")
 rhine_feature(SQL_CACHE "Enable the QSQLITE disk cache when available")

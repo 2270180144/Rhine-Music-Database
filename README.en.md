@@ -230,7 +230,7 @@ RHINE_DISTRIBUTION=community RHINE_ENABLE_UPDATER=OFF RHINE_ENABLE_SENTRY=OFF np
 npm test
 ```
 
-[Platform configurations](cmake/platforms/) and the [community distribution](cmake/distributions/community.cmake) jointly determine available features. [Shared feature flags](cmake/Features.cmake) supports `RHINE_ENABLE_UPDATER`, `RHINE_ENABLE_SENTRY`, `RHINE_ENABLE_SQL_CACHE`, `RHINE_ENABLE_D3D12_BACKEND`, and `RHINE_ENABLE_FIDELITYFX`. npm resets any options not explicitly passed on each run. Run `node --test scripts/test-distribution.cjs` to quickly verify configuration rules.
+[Platform configurations](cmake/platforms/) and the [community distribution](cmake/distributions/community.cmake) jointly determine available features. [Shared feature flags](cmake/Features.cmake) supports `RHINE_ENABLE_UPDATER`, `RHINE_ENABLE_SENTRY`, `RHINE_ENABLE_DSP`, `RHINE_ENABLE_SQL_CACHE`, `RHINE_ENABLE_D3D12_BACKEND`, and `RHINE_ENABLE_FIDELITYFX`. npm resets any options not explicitly passed on each run. Run `node --test scripts/test-distribution.cjs` to quickly verify configuration rules.
 
 To maintain two desktop builds side by side, prepare resources with a default build first, then verify trimmed builds in a separate directory (macOS example below).
 

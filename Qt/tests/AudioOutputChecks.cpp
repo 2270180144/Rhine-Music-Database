@@ -2,6 +2,10 @@
 #include "AudioOutputFormat.h"
 #include "AudioResampler.h"
 #include "AudioPlayer.h"
+#if defined(Q_OS_WIN) && RHINE_DSP
+#include "WindowsDsp.h"
+#include "DspDetails.h"
+#endif
 #include "PlaybackCapabilities.h"
 #include "PlaybackDiagnostics.h"
 #include <QCoreApplication>
@@ -71,9 +75,10 @@ QByteArray tone(int rate, double frequency, int frames) {
     }
     return bytes;
 }
-bool converted(const QByteArray &bytes, int inputRate, int outputRate, int chunkFrames, QByteArray &result) {
+bool converted(const QByteArray &bytes, int inputRate, int outputRate, int chunkFrames, QByteArray &result,
+               bool tuned = false) {
     AudioResampler converter;
-    if (!converter.configure(format(inputRate), format(outputRate))) {
+    if (!converter.configure(format(inputRate), format(outputRate), tuned)) {
         return false;
     }
     for (int byte = 0; byte < bytes.size(); byte += chunkFrames * 8) {
@@ -118,6 +123,21 @@ bool signalChecks() {
     bool ok = check(AudioResampler::available(), "The deployed Qt FFmpeg SWR runtime must load");
     if (!ok) {
         return false;
+    }
+    for (int rate : {44100, 48000, 96000, 192000}) {
+        QByteArray result;
+        if (!converted(tone(rate, 440, rate), rate, 48000, 257, result, true) ||
+            std::abs(result.size() / 8 - 48000. * 55 / 54) > 1) {
+            return check(false, "432 Hz duration");
+        }
+        const auto *samples = reinterpret_cast<const float *>(result.constData());
+        int cycles = 0;
+        for (int i = 201; i <= 48200; ++i) {
+            if (samples[2 * i] > 0 && samples[2 * i - 2] <= 0) {
+                ++cycles;
+            }
+        }
+        ok &= check(cycles == 432, "432 Hz pitch");
     }
     constexpr std::pair<int, int> rates[]{{44100, 48000},  {48000, 48000},  {96000, 48000},
                                           {192000, 48000}, {44100, 352800}, {44100, 384000}};
@@ -168,6 +188,66 @@ bool signalChecks() {
                 "Float-to-Int16 quantization owns TPDF dither at the final conversion");
     return ok;
 }
+#if defined(Q_OS_WIN) && RHINE_DSP
+// 无声卡的 CI 也必须经过生产转换器，检查整型 PCM、浮点直通和格式重建。
+bool windowsDspChecks() {
+    RhineDspConfig config;
+    config.preampDb = -6;
+    WindowsDsp dsp(config);
+    QVariantMap output{{"outputClientFormatStatus", 1}, {"outputSampleRateHz", 48000},
+                       {"outputChannels", 2},           {"outputSampleFormat", int(QAudioFormat::Float)},
+                       {"outputValidBits", 32},         {"outputContainerBits", 32}};
+    if (!check(wasapiSubmission(output) == "48000 Hz / Float32 / 2 声道", "WASAPI floating-point format")) {
+        return false;
+    }
+    output["outputSampleFormat"] = int(QAudioFormat::Int32);
+    output["outputValidBits"] = 24;
+    for (const int rate : {44100, 48000, 96000, 192000}) {
+        for (auto type :
+             {QAudioFormat::UInt8, QAudioFormat::Int16, QAudioFormat::Int32, QAudioFormat::Float}) {
+            const auto source = format(rate, type);
+            QAudioBuffer buffer(1024, source, 12345);
+            for (int i = 0; i < buffer.sampleCount(); ++i) {
+                const int sign = i % 2 ? -1 : 1;
+                if (type == QAudioFormat::UInt8) {
+                    buffer.data<quint8>()[i] = 128 + sign * 64;
+                } else if (type == QAudioFormat::Int16) {
+                    buffer.data<qint16>()[i] = sign * 16384;
+                } else if (type == QAudioFormat::Int32) {
+                    buffer.data<qint32>()[i] = sign * 1073741824;
+                } else {
+                    buffer.data<float>()[i] = sign * 0.5f;
+                }
+            }
+            if (!check(dsp.prepare(source) && dsp.process(buffer) && buffer.format() == format(rate) &&
+                           buffer.frameCount() == 1024 && buffer.startTime() == 12345 &&
+                           std::abs(buffer.constData<float>()[0] - 0.2505936f) < 0.00001f &&
+                           std::abs(buffer.constData<float>()[2047] + 0.2505936f) < 0.00001f,
+                       "Windows DSP applies one gain stage before output conversion")) {
+                return false;
+            }
+            QJsonObject snapshot;
+            appendDspStats(snapshot, &dsp.stats);
+            const auto panel = dspDetails(snapshot.toVariantMap(), false, wasapiSubmission(output));
+            if (!check(snapshot["dspRateHz"].toInt() == rate && snapshot["dspFrames"].toInt() == 1024 &&
+                           std::abs(snapshot["dspPeakAmplitude"].toDouble() - 0.2505936) < 0.00001 &&
+                           panel.contains("Bypass  OFF") &&
+                           panel.contains("Output  48000 Hz / PCM 24 位有效 / 32 位容器 / 2 声道"),
+                       "Windows DSP statistics follow the new format")) {
+                return false;
+            }
+        }
+    }
+    auto surround = format(48000);
+    surround.setChannelConfig(QAudioFormat::ChannelConfigSurround5Dot1);
+    const QByteArray bytes(surround.bytesForFrames(64), 'x');
+    QAudioBuffer original(bytes, surround);
+    return check(dsp.prepare(surround) && dsp.process(original) && !dsp.stats.rate.load() &&
+                     original.format() == surround &&
+                     !std::memcmp(bytes.constData(), original.constData<char>(), bytes.size()),
+                 "Unsupported channel layouts bypass without changing samples");
+}
+#endif
 QString fixture(const QString &directory) {
     const auto path = directory + "/signal.wav";
     QFile file(path);
@@ -385,6 +465,13 @@ class AudioPlayerRegression {
         ok &= check(measured["outputClientFormatStatus"].toInt() == 1 &&
                         measured["outputSampleRateHz"].toInt() > 0,
                     "Panel snapshot contains opened client format facts");
+#if defined(Q_OS_WIN) && RHINE_DSP
+        const bool requested = AppStorage::settings().value("panel/dsp-gain").toInt() == -6;
+        ok &= check(measured["dspBypass"].toBool() == !requested &&
+                        (!requested || (measured["dspFrames"].toInt() > 0 &&
+                                       std::abs(measured["dspPeakAmplitude"].toDouble() - 0.1253) < 0.002)),
+                    "WASAPI production path reports the processed fixture or bypass");
+#endif
 #ifdef Q_OS_WIN
         const bool exclusive = AppStorage::settings().value("panel/audio-exclusive") == "on";
         const auto validBits = measured["outputValidBits"].toInt();
@@ -394,7 +481,39 @@ class AudioPlayerRegression {
                         validBits <= containerBits,
                     "Windows reports the mode and PCM bit depth of the opened endpoint");
 #endif
+#if defined(Q_OS_WIN) && RHINE_DSP
+        if (requested) {
+            auto settings = AppStorage::settings();
+            settings.setValue("panel/dsp-bypass", "on");
+            audio.refreshDsp();
+            ok &= check(audio.diagnosticState()["dspBypass"].toBool(), "Live bypass");
+            settings.setValue("panel/dsp-bypass", "off");
+            audio.refreshDsp();
+            ok &= check(waitFor([&] { return audio.diagnosticState()["dspFrames"].toInt() > 0; }),
+                        "Resume live DSP");
+            settings.setValue("panel/dsp-gain", -3);
+        }
+#endif
+#if RHINE_DSP
+        const auto volume = audio.output.volume();
+        AppStorage::settings().setValue("panel/dsp-fade", 120);
+        audio.control("manual-pause");
+        ok &= check(waitFor([&] { return audio.manualGain < 1 && audio.manualGain > 0; }), "Fade starts");
+        audio.control("manual-pause", 1);
+        ok &= check(waitFor([&] { return !audio.manualFade.isActive(); }) && audio.playbackRequested,
+                    "Reverse fade");
+        audio.control("manual-pause");
+        ok &= check(waitFor([&] { return !audio.playbackRequested; }) && audio.output.volume() == volume,
+                    "Fade preserves volume");
+        audio.control("manual-resume");
+        ok &= check(audio.manualGain == 0 && waitFor([&] { return audio.manualGain == 1; }),
+                    "Fade in from silence");
+        AppStorage::settings().setValue("panel/dsp-fade", 0);
+        audio.control("manual-pause");
+        ok &= check(!audio.playbackRequested && !audio.manualFade.isActive(), "Zero fade pauses immediately");
+#else
         audio.control("pause");
+#endif
         const auto paused = audio.pcm.position();
         QElapsedTimer clock;
         clock.start();
@@ -420,6 +539,13 @@ class AudioPlayerRegression {
         ok &= check(waitFor([&] { return audio.pcm.position() >= 1900 || audio.pcm.failed(); }) &&
                         !audio.pcm.failed(),
                     "Seek and policy reopen produce PCM at the new position");
+#if defined(Q_OS_WIN) && RHINE_DSP
+        if (requested) {
+            ok &= check(audio.diagnosticState()["dspPreampDb"].toInt() == -6,
+                        "Device recovery and seek preserve the loaded track's DSP configuration");
+            AppStorage::settings().setValue("panel/dsp-gain", -6);
+        }
+#endif
         ok &= check(waitFor([&] { return audio.ended == 1 || !audio.error.isEmpty(); }) &&
                         audio.error.isEmpty() && audio.pcm.complete() && audio.pcm.position() >= 2980,
                     "Exactly one EOF follows device drain, including the resampler tail");
@@ -459,8 +585,13 @@ int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
 #endif
     QTemporaryDir directory;
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     if (!AppStorage::initializePortable(directory.path()).isEmpty()) {
+        return 1;
+    }
+#endif
+#if defined(Q_OS_WIN) && RHINE_DSP
+    if (!windowsDspChecks()) {
         return 1;
     }
 #endif
@@ -490,6 +621,10 @@ int main(int argc, char **argv) {
     ok &= AudioPlayerRegression::spatialStreaming(path);
 #endif
 #ifdef Q_OS_WIN
+#if RHINE_DSP
+    AppStorage::settings().setValue("panel/dsp-gain", -6);
+    ok &= AudioPlayerRegression::production(fixture(directory.path()));
+#endif
     AppStorage::settings().setValue("panel/audio-exclusive", "on");
     ok &= AudioPlayerRegression::production(fixture(directory.path()));
 #endif

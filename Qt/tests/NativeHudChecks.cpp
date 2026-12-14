@@ -1,4 +1,5 @@
 #include "PluginTestPackage.h"
+#include "DspSettings.h"
 #include <QEventLoop>
 #include "NativeHud.h"
 #include "PlaybackCapabilities.h"
@@ -22,6 +23,7 @@
 #include "MusicData.h"
 #include "MusicDiscover.h"
 #include "PlayerBar.h"
+#include "PlayerIcons.h"
 #include "SettingsCard.h"
 #include "SettingsSchema.h"
 #include "DiscoverArtwork.h"
@@ -173,6 +175,28 @@ bool checkSettingsSchema() {
         audio.append("audio-exclusive");
     }
     audio.append("alternative");
+#if RHINE_DSP
+    audio.append({"dsp-eq", "dsp-band-32", "dsp-band-64", "dsp-band-125", "dsp-band-250", "dsp-band-500",
+                  "dsp-band-1000", "dsp-band-2000", "dsp-band-4000", "dsp-band-8000", "dsp-band-16000",
+                  "dsp-gain", "dsp-low", "dsp-mid", "dsp-high", "dsp-crossfeed", "dsp-space",
+                  "dsp-compressor", "dsp-limiter"});
+    audio.append({"dsp-432", "dsp-bypass", "dsp-fade", "dsp-convolver", "dsp-ir-mix", "dsp-protect"});
+    for (const auto &p : DspSettings::parameters) {
+        audio.append(p.key);
+    }
+    for (const auto &key : audio) {
+        if (!key.startsWith("dsp-")) {
+            continue;
+        }
+        const auto *setting = SettingsSchema::find(key);
+        if (!setting || !setting->showDescription || setting->description.trimmed().isEmpty() ||
+            setting->restartHint.isEmpty() || !setting->compactNote().contains(setting->description) ||
+            !setting->compactNote().contains(setting->restartHint)) {
+            qCritical() << "DSP setting missing effect description or activation hint" << key;
+            return false;
+        }
+    }
+#endif
     QStringList preferences{"theme", "case-appearance", "text-scale", "archive-mask", "play-button-style"};
 #ifdef Q_OS_WIN
     preferences.append("taskbar-title");
@@ -1792,7 +1816,24 @@ bool checkSupersamplingSettings(Host &host, Glyphs &glyphs, const QJsonObject &c
         return false;
     }
     host.setPreference("debug-mode", "on");
+#if RHINE_DSP
+    hud.action("setting:dsp-eq:custom");
+    hud.action("setting:dsp-band-32:6");
+    hud.action("setting:dsp-band-16000:-4");
+    if (host.preference("dsp-eq") != "custom" || host.preference("dsp-band-32") != "6" ||
+        host.preference("dsp-band-16000") != "-4") {
+        qCritical() << "自定义均衡器必须保存低频和高频增益";
+        return false;
+    }
+#endif
     hud.action("settings:restore-defaults");
+#if RHINE_DSP
+    if (host.preference("dsp-eq") != "off" || host.preference("dsp-band-32") != "0" ||
+        host.preference("dsp-band-16000") != "0") {
+        qCritical() << "恢复默认设置后必须清空自定义均衡器";
+        return false;
+    }
+#endif
     if (host.preference("case-appearance") != "classic" ||
         !SettingsSchema::enabled(*themeSetting, transparentThemeContext) || hud.themeMode != "system") {
         qCritical() << "恢复默认设置后必须切回莱茵主题并解锁界面配色";
@@ -1963,41 +2004,35 @@ bool checkPlayerBarControlLayout(Glyphs &glyphs) {
                 }
             }
         }
-        // A3：用實際字形寬度量測 MV / 歌詞文字盒，不得壓到時長文字盒或中央播放鍵。
-        QStringList clockTexts;
-        QRectF mvText;
-        QRectF lyricText;
-        QRectF clockUnion;
+        // A3：检查真实图标轮廓，避免文字替换后重叠检查失效。
+        QRectF mvIcon, lyricIcon, clockUnion;
+        QPointF origin;
         for (const auto &value : drawing.commands) {
             const auto command = value.toArray();
-            if (command.at(0).toString() != "text") {
-                continue;
-            }
-            const auto text = command.at(1).toString();
-            if (text == "MV") {
-                mvText = playerBarTextRect(glyphs, command);
-            } else if (text == "词") {
-                lyricText = playerBarTextRect(glyphs, command);
-            } else if (QRegularExpression(QStringLiteral("^\\d+:\\d\\d$")).match(text).hasMatch()) {
-                clockTexts.append(text);
-                const auto rect = playerBarTextRect(glyphs, command);
-                clockUnion = clockUnion.isNull() ? rect : clockUnion.united(rect);
+            if (command.first() == "translate") {
+                origin = {command.at(1).toDouble(), command.at(2).toDouble()};
+            } else if (command.first() == "fill-path") {
+                const auto path = command.at(1).toString();
+                if (path == PlayerIcons::musicTv || path == PlayerIcons::quote) {
+                    auto &bounds = path == PlayerIcons::musicTv ? mvIcon : lyricIcon;
+                    bounds = glyphs.path(path).boundingRect().translated(origin);
+                }
+            } else if (command.first() == "text" && QRegularExpression(QStringLiteral("^\\d+:\\d\\d$"))
+                                                        .match(command.at(1).toString())
+                                                        .hasMatch()) {
+                clockUnion = clockUnion.united(playerBarTextRect(glyphs, command));
             }
         }
-        const auto centerX = row.center().x();
+        if (mv != !mvIcon.isEmpty() || lyricsButton != !lyricIcon.isEmpty()) {
+            failures.append("图标与点击区域不一致");
+        }
         const auto clockWidth = 50. + 22. * (glyphs.textScale() - 1.);
-        const auto transportRight = glass ? centerX + 78. : centerX + 110. + clockWidth;
-        if (!mvText.isNull() && !clockUnion.isNull() && playerBarOverlap(mvText, clockUnion) > .5) {
-            failures.append(QStringLiteral("MV文字×时長文字"));
-        }
-        if (!lyricText.isNull() && !clockUnion.isNull() && playerBarOverlap(lyricText, clockUnion) > .5) {
-            failures.append(QStringLiteral("词文字×时長文字"));
-        }
-        if (!mvText.isNull() && mvText.left() < transportRight + 12. - .5) {
-            failures.append(QStringLiteral("MV文字越過transportRight"));
-        }
-        if (!lyricText.isNull() && lyricText.left() < transportRight + 12. - .5) {
-            failures.append(QStringLiteral("词文字越過transportRight"));
+        const auto transportRight = glass ? row.center().x() + 89. : row.center().x() + 110. + clockWidth;
+        for (const auto &bounds : {mvIcon, lyricIcon}) {
+            if (!bounds.isEmpty() &&
+                (bounds.left() < transportRight + 11.5 || bounds.intersects(clockUnion))) {
+                failures.append("图标与播放控件重叠");
+            }
         }
         // A4：可見性門檻（非透明 mv=true）：>=1492 三者必須都在，1122.3 三者必須都不在。
         QRectF infoLyricsRect;
@@ -2030,11 +2065,14 @@ bool checkPlayerBarControlLayout(Glyphs &glyphs) {
         if (verbose || !failures.isEmpty()) {
             qInfo().noquote() << "[playerbar-geometry] glass=" << (glass ? 1 : 0) << "w=" << width
                               << "mv=" << (mv ? 1 : 0) << "sleep=" << (sleep ? 1 : 0)
-                              << "lyricBtn=" << (lyricsButton ? 1 : 0) << "infoLyrics=" << (infoLyrics ? 1 : 0)
-                              << "mvTextW=" << QString::number(mvText.width(), 'f', 2) << "ciTextW="
-                              << QString::number(lyricText.width(), 'f', 2) << "transportRight="
-                              << QString::number(transportRight, 'f', 2) << "infoLyricsRect=[" << QString::number(infoLyricsRect.left(), 'f', 1) << "," << QString::number(infoLyricsRect.width(), 'f', 1) << "] overlaps=" << failures.size()
-                              << (failures.isEmpty() ? "PASS" : "FAIL")
+                              << "lyricBtn=" << (lyricsButton ? 1 : 0)
+                              << "infoLyrics=" << (infoLyrics ? 1 : 0)
+                              << "mvIconW=" << QString::number(mvIcon.width(), 'f', 2)
+                              << "lyricsIconW=" << QString::number(lyricIcon.width(), 'f', 2)
+                              << "transportRight=" << QString::number(transportRight, 'f', 2)
+                              << "infoLyricsRect=[" << QString::number(infoLyricsRect.left(), 'f', 1) << ","
+                              << QString::number(infoLyricsRect.width(), 'f', 1)
+                              << "] overlaps=" << failures.size() << (failures.isEmpty() ? "PASS" : "FAIL")
                               << (failures.isEmpty() ? QString() : failures.join(QLatin1Char(',')));
         }
         return {failures.isEmpty(), failures.join(QLatin1Char(','))};
@@ -2105,6 +2143,13 @@ bool checkPlayerBarControlLayout(Glyphs &glyphs) {
 }
 // ===== end issue #149 =====
 
+bool hasPlayerIcon(const QJsonArray &commands, const QString &icon) {
+    return std::any_of(commands.begin(), commands.end(), [&](const QJsonValue &value) {
+        const auto op = value.toArray();
+        return op.first() == "fill-path" && op.at(1) == icon;
+    });
+}
+
 bool checkPlayerBar(Glyphs &glyphs) {
     PlayerBar::State state;
     state.title = "Control's Wishes / 很长的歌曲标题用于验证文本裁切边界";
@@ -2156,6 +2201,36 @@ bool checkPlayerBar(Glyphs &glyphs) {
     for (const auto &mode : {QString("off"), QString("all"), QString("one"), QString("shuffle")}) {
         state.mode = mode;
         const auto drawing = PlayerBar::render(state, {0, 984, 1920, PlayerBar::RowHeight}, false, glyphs);
+        const auto &modeIcon = mode == "one"       ? PlayerIcons::repeatOne
+                               : mode == "all"     ? PlayerIcons::repeat
+                               : mode == "shuffle" ? PlayerIcons::shuffle
+                                                   : PlayerIcons::sequence;
+        if (!hasPlayerIcon(drawing.commands, modeIcon) ||
+            !hasPlayerIcon(drawing.commands, PlayerIcons::timer)) {
+            return false;
+        }
+        auto selected = state;
+        selected.lyricsActive = mode == "one" || mode == "shuffle";
+        selected.musicVideoActive = mode == "all" || mode == "shuffle";
+        const QRectF bar(0, 0, 1920, PlayerBar::RowHeight);
+        const auto active = PlayerBar::render(selected, bar, true, glyphs);
+        if (!hasPlayerIcon(active.commands,
+                          selected.lyricsActive ? PlayerIcons::quoteFill : PlayerIcons::quote) ||
+            !hasPlayerIcon(active.commands,
+                          selected.musicVideoActive ? PlayerIcons::musicTvFill : PlayerIcons::musicTv)) {
+            return false;
+        }
+        const auto folder = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+        if (!folder.isEmpty()) {
+            QDir().mkpath(folder);
+            QImage image(3840, 192, QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::transparent);
+            QPainter painter(&image);
+            painter.scale(2, 2);
+            glyphs.commands(painter, active.commands, [](QString) { return QImage(); });
+            painter.end();
+            image.save(folder + "/player-icons-" + mode + ".png");
+        }
         for (const auto &action : {QString("music:like-current"), QString("player:mode")}) {
             const auto hit = getHit(drawing.hits, action);
             if (hit.isEmpty() || hit["y"].toDouble() + hit["height"].toDouble() / 2 != 1032) {
@@ -2205,10 +2280,12 @@ bool checkPlayerBar(Glyphs &glyphs) {
         }
         const auto sleep = getHit(compactDrawing.hits, "player:sleep-timer");
         const double sleepCenter = sleep["x"].toDouble() + sleep["width"].toDouble() / 2.;
-        if (!lyricsCenter || std::abs(*lyricsCenter - (row.right() - 435.)) > .01 ||
-            sleep.isEmpty() || std::abs(sleepCenter - (row.right() - 493.)) > .01 ||
-            std::abs(PlayerBar::sleepTimerAnchorOffset(true) - 548.) > .01 ||
-            std::abs(PlayerBar::sleepTimerAnchorOffset(false) - 493.) > .01) {
+        const auto modeCenter = hudHitRect(getHit(compactDrawing.hits, "player:mode")).center().x();
+        const auto fullTimer = hudHitRect(getHit(drawing.hits, "player:sleep-timer")).center().x();
+        if (!lyricsCenter || sleep.isEmpty() || std::abs(modeCenter - *lyricsCenter - 55.) > .01 ||
+            std::abs(*lyricsCenter - sleepCenter - 55.) > .01 ||
+            std::abs(row.right() - fullTimer - PlayerBar::sleepTimerAnchorOffset(true)) > .01 ||
+            std::abs(row.right() - sleepCenter - PlayerBar::sleepTimerAnchorOffset(false)) > .01) {
             qCritical() << "Player bar accessory icons did not compact when MV is disabled"
                         << "lyricsCenter:" << lyricsCenter.value_or(-1.) << "sleepCenter:" << sleepCenter;
             return false;
@@ -2236,6 +2313,16 @@ bool checkGlassPlayerBar(Host &host, Glyphs &glyphs, const QJsonObject &content)
     NativeHud hud(&host, &glyphs, &music, {});
     hud.reduced = true;
     const QJsonObject classic{{"mode", "archive"}};
+    if constexpr (PlatformFeatures::MusicVideo) {
+        for (bool enabled : {true, false}) {
+            host.preferenceChanged("mv-auto", enabled ? "on" : "off");
+            hud.draw(classic, 1920, 0.);
+            if (!hasPlayerIcon(hud.commands, enabled ? PlayerIcons::musicTvFill : PlayerIcons::musicTv)) {
+                qCritical() << "MV preference did not update the playback bar";
+                return false;
+            }
+        }
+    }
     QJsonObject glass = classic;
     glass["glassCase"] = true;
     const auto hasPlayingTitle = [&](const QJsonArray &commands) {
@@ -2708,6 +2795,16 @@ bool checkPortraitLiquidGlass(Host &host, Glyphs &glyphs, const QJsonObject &con
         return false;
     }
 
+#if RHINE_DSP
+    for (const QString route : {"tuning", "settings"}) {
+        nativeTabs["modal"] = route;
+        layout.arrange(commands, hits, nativeTabs, route, glyphs, &surfaces);
+        if (surfaces.size() != 1 || !surfaces.front().tabBar ||
+            surfaces.front().tabBar->selectedIndex != (route == "tuning" ? 3 : 4)) {
+            return false;
+        }
+    }
+#endif
     MusicLibrary music(&host, content);
     music.current = song(802);
     music.player.current = music.current;
@@ -9700,14 +9797,467 @@ bool checkArchiveHudAtlas() {
 }
 
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
+static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    music.provider = music.api.provider = "netease";
+    for (bool portrait : {false, true}) {
+        for (QString theme : {"light", "dark", "glass"}) {
+            NativeHud hud(&host, &glyphs, &music, {});
+            hud.reduced = true;
+            hud.dark = theme != "light";
+            hud.themeMode = hud.dark ? "dark" : "light";
+            hud.glassBackend = NativeHud::GlassBackend::Frosted;
+            const QJsonObject frame{{"mode", "archive"}, {"glassCase", theme == "glass"}};
+            const double width = portrait ? 393. * 1080. / 852. : 1920.;
+            const auto draw = [&] { hud.draw(frame, width, 50., portrait ? 393. : 1920.); };
+            draw();
+            const auto entry = getHit(hud.hits, "tuning");
+            const auto preferences = getHit(hud.hits, "settings");
+            if (!portrait) {
+                QStringList actions;
+                double right = 0., gap = -1.;
+                for (const auto &value : hud.hits) {
+                    const auto button = value.toObject();
+                    if (!button["toolbar"].toBool()) {
+                        continue;
+                    }
+                    const double left = button["x"].toDouble();
+                    if (actions.size() == 1) {
+                        gap = left - right;
+                    }
+                    if (button["label"].toString().isEmpty() || button["height"].toDouble() < 44. ||
+                        button["width"].toDouble() < 44. ||
+                        (!actions.isEmpty() && (gap < 0. || std::abs(left - right - gap) > .01))) {
+                        qCritical() << "Toolbar spacing" << button << right << gap;
+                        return false;
+                    }
+                    right = left + button["width"].toDouble();
+                    actions.append(button["action"].toString());
+                }
+                QStringList expected{"discover", "saved"};
+#if RHINE_DSP
+                expected.append("tuning");
+#endif
+                expected.append({"search", "settings"});
+                if (actions != expected) {
+                    qCritical() << "Toolbar order" << actions;
+                    return false;
+                }
+                const auto path = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+                if (!path.isEmpty()) {
+                    QDir().mkpath(path);
+                    QImage image(1440, 160, QImage::Format_ARGB32_Premultiplied);
+                    image.fill(theme == "light"   ? QColor("#f1f0e7")
+                               : theme == "glass" ? QColor("#25364a")
+                                                  : QColor("#131c18"));
+                    QPainter painter(&image);
+                    painter.scale(2, 2);
+                    painter.translate(-1200., -105.);
+                    glyphs.commands(painter, hud.commands, [&host](QString key) { return host.image(key); });
+                    painter.end();
+                    image.save(path + "/toolbar-" + theme + ".png");
+                }
+                host.preferenceChanged("text-scale", "130");
+                draw();
+                const auto saved = getHit(hud.hits, "saved");
+                bool measured = false;
+                for (const auto &command : hud.commands) {
+                    const auto op = command.toArray();
+                    if (op.first() == "text" && op.at(1) == saved["label"]) {
+                        const double advance =
+                            glyphs.widthAtSize(op.at(1).toString(), op.at(4).toDouble(), op.at(5).toString());
+                        const double icon = getHit(hud.hits, "search")["width"].toDouble();
+                        measured = std::abs(saved["width"].toDouble() - icon - 9. - advance) < .01;
+                    }
+                }
+                host.preferenceChanged("text-scale", "100");
+                draw();
+                if (!measured) {
+                    qCritical() << "Toolbar label scale mismatch";
+                    return false;
+                }
+            }
+            hud.openModal("settings");
+            draw();
+            if (hasAction(hud.hits, "settings:category:tuning") || hasAction(hud.hits, "expand:dsp-eq") ||
+                hasAction(hud.hits, "expand:audio-exclusive") ||
+                hasAction(hud.hits, "settings:toggle:audio-exclusive")) {
+                return false;
+            }
+#if RHINE_DSP
+            if (entry.isEmpty() || preferences.isEmpty() ||
+                entry["x"].toDouble() >= preferences["x"].toDouble()) {
+                qCritical() << "Missing tuning HUD entry" << portrait << theme << entry << preferences;
+                return false;
+            }
+            // main 已把设置隔离到临时目录，离线 Host 默认忽略偏好读写。
+            QScopedValueRollback<bool> online(host.offline, false);
+            auto settings = AppStorage::settings();
+            QVariantMap saved;
+            for (const auto &key : settings.allKeys()) {
+                if (key.startsWith("panel/dsp-") || key == "panel/audio-exclusive" ||
+                    key == "panel/tuning-mode") {
+                    saved.insert(key, settings.value(key));
+                    settings.remove(key);
+                }
+            }
+            const auto restore = qScopeGuard([&] {
+                for (const auto &key : settings.allKeys()) {
+                    if (key.startsWith("panel/dsp-") || key == "panel/audio-exclusive" ||
+                        key == "panel/tuning-mode") {
+                        settings.remove(key);
+                    }
+                }
+                for (auto it = saved.cbegin(); it != saved.cend(); ++it) {
+                    settings.setValue(it.key(), it.value());
+                }
+            });
+            const auto path = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+            const auto capture = [&](QString tab) {
+                if (path.isEmpty()) {
+                    return;
+                }
+                QDir().mkpath(path);
+                QImage image(qRound(width * 2), 2160, QImage::Format_ARGB32_Premultiplied);
+                image.fill(QColor("#131c29"));
+                QPainter painter(&image);
+                painter.scale(2, 2);
+                glyphs.commands(painter, hud.commands, [&host](QString key) { return host.image(key); });
+                painter.end();
+                image.save(path + (portrait ? "/portrait-" : "/desktop-") + theme + "-" + tab + ".png");
+            };
+            hud.action("tuning");
+            draw();
+            capture("choose");
+            if (hud.modal != "tuning" || !hasAction(hud.hits, "tuning:basic") ||
+                !hasAction(hud.hits, "tuning:advanced") || hasAction(hud.hits, "settings:tuning:eq") ||
+                hud.state()["settingsSearchRect"].isObject()) {
+                qCritical() << "Mode selector" << portrait << theme << hud.modal;
+                return false;
+            }
+            hud.action("tuning:basic");
+            draw();
+            capture("basic");
+            hud.key("Tab", false);
+            if (hud.state()["settingsSearchFocus"].toBool()) {
+                qCritical() << "Hidden tuning search received focus";
+                return false;
+            }
+            if (!hasAction(hud.hits, "settings:toggle:dsp-bypass") ||
+                !hasAction(hud.hits, "setting:dsp-eq:gentle") ||
+                hasAction(hud.hits, "setting:dsp-eq:custom") || hasAction(hud.hits, "settings:tuning:eq")) {
+                qCritical() << "Basic controls" << portrait << theme;
+                return false;
+            }
+            hud.action("setting:dsp-eq:gentle");
+            hud.action("settings:autoeq");
+            draw();
+            if (!hasAction(hud.hits, "settings:found:0")) {
+                return false;
+            }
+            hud.action("settings:clear-search");
+            hud.settingsScroll = 10000;
+            draw();
+            capture("basic-end");
+            if (hasAction(hud.hits, "setting:dsp-space:fx") ||
+                !hasAction(hud.hits, "settings:toggle:dsp-protect")) {
+                qCritical() << "Basic end" << portrait << theme;
+                return false;
+            }
+            if (portrait) {
+                hud.draw(frame, 1920., 50., 1920.);
+                if (hud.settingsScroll != 0. || !hasAction(hud.hits, "settings:toggle:dsp-bypass")) {
+                    qCritical() << "Tuning layout change" << theme << hud.settingsScroll;
+                    return false;
+                }
+                draw();
+            }
+            hud.action("close-modal");
+            draw();
+            hud.action("tuning");
+            draw();
+            if (!hasAction(hud.hits, "settings:toggle:dsp-bypass")) {
+                return false;
+            }
+            hud.action("tuning:advanced");
+            draw();
+            if (host.preference("dsp-eq") != "gentle" || !hasAction(hud.hits, "setting:dsp-eq:custom")) {
+                return false;
+            }
+            hud.action("tuning:basic");
+            draw();
+            if (hasAction(hud.hits, "setting:dsp-eq:custom") || host.preference("dsp-eq") != "gentle") {
+                return false;
+            }
+            hud.action("setting:dsp-eq:off");
+            hud.action("setting:dsp-gain:2");
+            if (host.preference("dsp-eq") != "flat") {
+                return false;
+            }
+            hud.action("tuning:advanced");
+            draw();
+            hud.action("settings:reset-dsp:eq");
+            draw();
+            const auto reset = getHit(hud.hits, "settings:reset-dsp:eq");
+            if (reset["label"] != "重置本页") {
+                return false;
+            }
+            for (const QString tab : {"eq", "dynamics", "fx", "volume", "engine"}) {
+                hud.action("settings:tuning:" + tab);
+                draw();
+                if (tab == "engine") {
+                    capture(tab);
+                }
+                const auto button = getHit(hud.hits, "settings:reset-dsp:" + tab);
+                for (auto key : {"x", "y", "width", "height"}) {
+                    if (button[key] != reset[key]) {
+                        return false;
+                    }
+                }
+                if (tab == "dynamics") {
+                    const auto track = getHit(hud.hits, "setting:dsp-threshold:-180");
+                    if (!track["tuningTrack"].toBool() || track["step"].toInt() != 5) {
+                        return false;
+                    }
+                }
+            }
+#ifdef Q_OS_WIN
+            if (!hasAction(hud.hits, "settings:toggle:audio-exclusive")) {
+                return false;
+            }
+            hud.action("settings:toggle:audio-exclusive");
+            if (host.preference("audio-exclusive") != "on") {
+                return false;
+            }
+            hud.action("settings:reset-dsp:engine");
+            if (host.preference("audio-exclusive") != "off") {
+                return false;
+            }
+#else
+            if (hasAction(hud.hits, "settings:toggle:audio-exclusive")) {
+                return false;
+            }
+#endif
+            draw();
+            if (!hasAction(hud.hits, "settings:toggle:dsp-432")) {
+                return false;
+            }
+            hud.action("settings:toggle:dsp-432");
+            auto pitch = DspSettings::read(settings);
+            if (!pitch || !pitch->tuning432 || pitch->hasEffects()) {
+                return false;
+            }
+            hud.action("settings:toggle:dsp-bypass");
+            if (DspSettings::read(settings)) {
+                return false;
+            }
+            hud.action("settings:toggle:dsp-bypass");
+            if (!DspSettings::read(settings)) {
+                return false;
+            }
+            hud.action("settings:tuning-reset");
+            hud.action("settings:tuning-cancel");
+            if (!DspSettings::read(settings)) {
+                return false;
+            }
+            for (auto key : {"dsp-profile", "dsp-last-eq", "dsp-ir", "dsp-band-32", "dsp-fade"}) {
+                host.setPreference(key, "5");
+            }
+            hud.action("settings:tuning-reset");
+            hud.settingsScroll = 10000.;
+            draw();
+            if (!hasAction(hud.hits, "settings:tuning-confirm")) {
+                return false;
+            }
+            hud.action("settings:tuning-confirm");
+            hud.settingsScroll = 0.;
+            if (!host.preference("dsp-profile").isEmpty() || !host.preference("dsp-last-eq").isEmpty() ||
+                !host.preference("dsp-ir").isEmpty() || host.preference("dsp-band-32") != "0" ||
+                host.preference("dsp-fade") != "240" || DspSettings::read(settings)) {
+                return false;
+            }
+            if (!portrait && theme == "light") {
+                QTemporaryDir dir;
+                QFile file(dir.filePath("impulse.wav"));
+                if (!file.open(QIODevice::WriteOnly)) {
+                    return false;
+                }
+                file.write(QByteArray::fromHex("524946462800000057415645666d7420100000000100010080bb000000770"
+                                               "10002001000646174610400000000400020"));
+                file.close();
+                hud.loadImpulse(QUrl::fromLocalFile(file.fileName()));
+                QElapsedTimer timeout;
+                timeout.start();
+                while (host.preference("dsp-ir").isEmpty() && timeout.elapsed() < 5000) {
+                    QCoreApplication::processEvents();
+                    QThread::msleep(2);
+                }
+                const auto ir = DspSettings::read(settings);
+                if (!ir || !ir->impulse || ir->irRate != 48000 || ir->irChannels != 1 ||
+                    *ir->impulse != std::vector<float>{1, .5f}) {
+                    qCritical() << "Impulse import failed";
+                    return false;
+                }
+                hud.action("settings:ir-clear");
+                if (DspSettings::read(settings)) {
+                    return false;
+                }
+            }
+            hud.action("settings:tuning:eq");
+            for (const QString name : {"AKG K712", "Beats Pro"}) {
+                hud.setSettingsSearch("AutoEQ " + name);
+                draw();
+                if (getHit(hud.hits, "settings:found:0").value("label") != name) {
+                    return false;
+                }
+            }
+            if (AutoEq::catalog().size() < 5000 ||
+                !AutoEq::parse("Preamp: -1 dB\nFilter 1: ON PK Fc 100 Hz Gain 1.2 dB Q 0.7").contains("g") ||
+                !AutoEq::parse("Preamp: 0 dB\nFilter 1: ON PK Fc 0 Hz Gain 3 dB Q 1").isEmpty()) {
+                return false;
+            }
+            hud.setSettingsSearch("AutoEQ 64 Audio A12t");
+            draw();
+            hud.action("settings:found:0");
+            draw();
+            const auto autoEq = DspSettings::read(AppStorage::settings());
+            if (!autoEq || !autoEq->autoEq || autoEq->count != 10 || autoEq->preampDb != -4.8f) {
+                return false;
+            }
+            hud.action("setting:dsp-eq:off");
+            hud.settingsScroll = 0.;
+            draw();
+            capture("restore");
+            if (getHit(hud.hits, "settings:restore-eq")["label"] != "恢复上次 · AutoEQ") {
+                return false;
+            }
+            hud.action("settings:restore-eq");
+            const auto restored = DspSettings::read(settings);
+            if (!restored || !restored->autoEq) {
+                return false;
+            }
+            hud.action("setting:dsp-gain:3");
+            hud.action("settings:autoeq-clear");
+            const auto cleared = DspSettings::read(settings);
+            if (!cleared || cleared->autoEq || cleared->preampDb != 3) {
+                return false;
+            }
+            hud.action("setting:dsp-gain:0");
+            hud.action("setting:dsp-eq:gentle");
+            auto eq = DspSettings::read(AppStorage::settings());
+            if (!eq || eq->autoEq || eq->count != 10 || eq->bands[1].db != -.2f) {
+                return false;
+            }
+            hud.action("setting:dsp-eq:off");
+            hud.action("settings:restore-eq");
+            if (host.preference("dsp-eq") != "gentle") {
+                return false;
+            }
+            hud.action("setting:dsp-band-32:5");
+            hud.action("setting:dsp-low:3");
+            eq = DspSettings::read(AppStorage::settings());
+            if (!eq || eq->count != 11 || eq->bands[0].hz != 80 || eq->bands[2].db != -.2f) {
+                return false;
+            }
+            hud.action("settings:reset-dsp:eq");
+            hud.action("setting:dsp-eq:custom");
+            hud.action("setting:dsp-band-32:5");
+            hud.action("setting:dsp-band-16000:3");
+            draw();
+            capture("eq");
+            hud.settingsScroll = 10000;
+            draw();
+            if (!hasAction(hud.hits, "setting:dsp-band-16000:4") || !hasAction(hud.hits, "settings:tuning:fx")) {
+                qCritical() << "Last EQ band unreachable" << portrait << theme << hud.settingsScroll;
+                return false;
+            }
+            capture("bands");
+            hud.action("setting:dsp-band-16000:4");
+            if (host.preference("dsp-band-16000") != "4") {
+                return false;
+            }
+            for (const auto &tab : {"engine", "volume"}) {
+                hud.action(QStringLiteral("settings:tuning:") + tab);
+                draw();
+                if (!hasAction(hud.hits, "settings:tuning:eq") || hasAction(hud.hits, "setting:dsp-eq:custom")) {
+                    return false;
+                }
+            }
+
+            hud.action("settings:tuning:fx");
+            draw();
+            capture("fx");
+            hud.action("setting:dsp-space:fx");
+            hud.action("setting:dsp-fx-mix:750");
+            hud.action("setting:dsp-fx-width:50");
+            auto effects = DspSettings::read(AppStorage::settings());
+            if (!effects || effects->roomMix != .75f || effects->width != .5f) {
+                return false;
+            }
+            hud.action("settings:reset-dsp:fx");
+            hud.action("settings:tuning:volume");
+            hud.action("setting:dsp-boost:150");
+            hud.action("settings:toggle:dsp-protect");
+            effects = DspSettings::read(AppStorage::settings());
+            if (!effects || !effects->limiter || effects->boost != 1.5f) {
+                return false;
+            }
+            hud.action("settings:reset-dsp:volume");
+            if (host.preference("dsp-boost") != "100" || host.preference("dsp-protect") != "off" ||
+                host.preference("dsp-band-16000") != "4") {
+                return false;
+            }
+            hud.action("settings:tuning:fx");
+            draw();
+            if (!hasAction(hud.hits, "setting:dsp-space:wide") || hud.settingsScroll != 0.) {
+                qCritical() << "FX tab did not reset the viewport";
+                return false;
+            }
+            hud.setSettingsSearch("动态压缩");
+            draw();
+            hud.action("settings:found:0");
+            draw();
+            capture("dynamics");
+            if (!hasAction(hud.hits, "settings:toggle:dsp-compressor")) {
+                qCritical() << "Acoustic search did not reveal compressor" << portrait << theme;
+                return false;
+            }
+            const auto before = host.preference("dsp-compressor");
+            hud.key("Enter", false);
+            draw();
+            const bool toggled = host.preference("dsp-compressor") == (before == "on" ? "off" : "on");
+            host.setPreference("dsp-compressor", before);
+            if (!toggled) {
+                qCritical() << "Acoustic search lost keyboard focus" << portrait << theme;
+                return false;
+            }
+            if (portrait) {
+                constexpr double smallWidth = 375. * 1080. / 667.;
+                hud.draw(frame, smallWidth, 51., 375.);
+                const auto hit = getHit(hud.hits, "settings:toggle:dsp-compressor");
+                if (hit["height"].toDouble() * 375. / smallWidth < 43.99) {
+                    qCritical() << "Small screen tuning touch area too short";
+                    return false;
+                }
+            }
+#else
+            if (!entry.isEmpty()) {
+                return false;
+            }
+#endif
+        }
+    }
+    return true;
+}
+
 // 独立列出产品约定，不从被测 PlaybackCapabilities 再推导预期。
 static bool checkPlaybackSettings(const QString &backend) {
     const bool ffmpeg = backend == "ffmpeg";
     qputenv("QT_MEDIA_BACKEND", ffmpeg ? "ffmpeg" : "native");
 #if defined(Q_OS_MACOS)
-    const PlaybackCapabilities expected{.automaticTransition = true};
+    const PlaybackCapabilities expected{.automaticTransition = true, .dsp = bool(RHINE_DSP)};
 #elif defined(Q_OS_WIN)
-    const PlaybackCapabilities expected{ffmpeg, ffmpeg, ffmpeg};
+    const PlaybackCapabilities expected{ffmpeg, ffmpeg, ffmpeg, ffmpeg && RHINE_DSP};
 #else
     const PlaybackCapabilities expected{.qtPcmOutput = ffmpeg};
 #endif
@@ -9719,7 +10269,8 @@ static bool checkPlaybackSettings(const QString &backend) {
         }
         return true;
     };
-    return matches("audio-output-policy", actual.qtPcmOutput, expected.qtPcmOutput) &&
+    return matches("dsp-eq", actual.dsp, expected.dsp) &&
+           matches("audio-output-policy", actual.qtPcmOutput, expected.qtPcmOutput) &&
            matches("audio-exclusive", actual.exclusiveOutput, expected.exclusiveOutput) &&
            matches("apple-smart-transition", actual.automaticTransition, expected.automaticTransition);
 }
@@ -10631,6 +11182,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("desktop HUD routing", checkDesktopHudRouting(host, glyphs, root, content));
     ok &= record("desktop archive label atlas", checkArchiveHudAtlas());
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
+    ok &= record("acoustic tuning", checkAcousticTuning(host, glyphs, content));
     ok &= record("settings category highlight", checkSettingsCategoryHighlight(host, glyphs, content));
     ok &= record("settings floating dropdown", checkSettingsDropdown(host, glyphs, content));
     ok &= record("desktop settings fade", checkDesktopSettingsFade(host, glyphs, content));
@@ -10783,6 +11335,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("portrait glass contrast", checkPortraitGlassContrast(host, glyphs, content));
 
     // #149 播放條控件排布（幾何檢查不需要音樂來源外掛）。
+    ok &= record("player bar", checkPlayerBar(glyphs));
     ok &= record("player bar control layout", checkPlayerBarControlLayout(glyphs));
 
     QStringList providers;
@@ -10819,7 +11372,6 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("card material cache", checkCardMaterialCache());
 #endif
     ok &= record("collection card", checkCollectionCard(root, glyphs, content));
-    ok &= record("player bar", checkPlayerBar(glyphs));
     ok &= record("player input", checkPlayerInput(root, glyphs, content));
     ok &= record("scene archive drag", checkSceneArchiveDrag(root));
     int testCount = 0;
@@ -10890,10 +11442,11 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
                 const auto maskStart = maskCommand.at(2).toDouble();
                 const auto maskEnd = maskStart + maskCommand.at(3).toDouble();
                 const auto discoverLeft = getHit(hud.hits, "discover")["x"].toDouble() + 10;
-                const auto expectedEnd = discoverLeft;
+                // 遮罩从右侧资料区起点完全覆盖，工具栏根据内容宽度右对齐。
+                const auto expectedEnd = 1920. - 789.;
                 // 默认回归检查遮罩职责，不冻结渐变宽度、采样像素或渲染器的透明度舍入。
-                const auto placed =
-                    maskStart >= 0 && maskStart < maskEnd && std::abs(maskEnd - expectedEnd) <= 0.01;
+                const auto placed = maskStart >= 0 && maskStart < maskEnd &&
+                                    std::abs(maskEnd - expectedEnd) <= 0.01 && maskEnd <= discoverLeft;
                 const auto color = maskCommand.at(1).toArray();
                 const auto valid = color.size() >= 4 && color.at(3).toDouble() == 1 &&
                                    maskCommand.at(4).toDouble() >= maskEnd &&
@@ -12022,7 +12575,7 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--settings-category-highlight")) {
         Host host(root, true);
         const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
-        return checkSettingsCategoryHighlight(host, glyphs, content) ? 0 : 1;
+        return checkSettingsCategoryHighlight(host, glyphs, content) && checkAcousticTuning(host, glyphs, content) ? 0 : 1;
     }
 #endif
     if (application.arguments().contains("--legacy-music-search")) {

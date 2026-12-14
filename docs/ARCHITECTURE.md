@@ -51,6 +51,7 @@ flowchart TD
     Playback --> Platform["平台实现、AppIdentity、AppStorage"]
     Playback -. 可选 .-> Telemetry["Sentry Native 或 Cocoa"]
     Audio --> Backend["Qt 输出 / RhineApplePlayback / RhineWindowsTransition"]
+    Backend -. 可选 .-> DSP["RhineDsp · Rust 静态库 / C ABI"]
     Business --> Account["AccountService"]
     Business --> Music["MusicProviders"]
     Music --> Registry["ProviderRegistry · local / siren / 验证通过的来源"]
@@ -93,6 +94,7 @@ flowchart TD
 | --- | --- | --- |
 | RHINE_ENABLE_UPDATER | ON | 更新实现、MOC、定时器、偏好、设置与动作、更新回归目标 |
 | RHINE_ENABLE_SENTRY | Apple 和 Windows 开启，Linux 无 SDK | SDK、遥测实现、失败详情、诊断入口、桌面 helper 和许可证、iOS framework 与配套资源。是否实际采集还取决于端点与用户偏好 |
+| RHINE_ENABLE_DSP | Apple 和 Windows 开启，Linux 关闭 | RhineDsp 静态库、平台适配、声学调音入口、AutoEQ 资源和 DSP 回归。关闭后无需 Rust 工具链，自动过渡仍可用，支持独占输出的 Windows 后端在播放设置中保留独占选项 |
 | RHINE_ENABLE_SQL_CACHE | ON | 沿用 Qt Sql 和 SQLite 驱动探测，实际结果为 RHINE_SQL_CACHE。此项不保证部署工具剔除所有 SQL 插件 |
 | RHINE_ENABLE_D3D12_BACKEND | Windows 开启 | 原有 D3D12 后端和链接条件 |
 | RHINE_ENABLE_FIDELITYFX | Windows 和 Linux 开启 | 原有 SDK 构建请求，实际后端还取决于子模块和平台 |

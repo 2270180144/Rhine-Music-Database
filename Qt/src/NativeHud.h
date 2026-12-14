@@ -43,6 +43,7 @@ class UiSoundFeedback;
 class NativeHud : public QObject {
     Q_OBJECT
   public:
+    void loadImpulse(const QUrl &url);
     enum class GlassBackend { None, Apple, Frosted };
 
     struct Row {
@@ -370,6 +371,7 @@ class NativeHud : public QObject {
     bool m_playMorphReady = false;
     GlassPlayerBar::PlayMotion m_glassPlayMotion;
     bool m_boxedPlayButton = false;
+    bool m_musicVideoActive = false;
     double m_interfaceScale = 1.;
     double m_appliedInterfaceScale = 1.;
     double textScale() const {
@@ -394,6 +396,7 @@ class NativeHud : public QObject {
 
   signals:
     void localImportRequested(bool folder);
+    void impulseRequested();
     void pluginPackageRequested();
     void mvRequested();
     void songMvRequested(QJsonObject track, QString videoID);
@@ -823,6 +826,22 @@ class NativeHud : public QObject {
     void paintSettingsCards(const SettingsCard::Model &model, const SettingsCard::Layout &layout);
     QVector<ResponsiveHudContent::Item> settingsCustomContent(const QString &renderer, double width);
     void paintNarrowSettingsCustomSection(const QString &renderer, const QRectF &body);
+    bool m_confirmTuningReset = false;
+    QString m_irStatus;
+    int m_irGeneration = 0;
+    QString m_irName;
+    QString m_irCache;
+    int m_autoEqPending = -1;
+    int m_autoEqFailed = -1;
+    QHash<int, QJsonObject> m_autoEqDownloaded;
+    QString m_tuningMode;
+    QString m_tuningTab = "eq";
+    QString tuningPage() const {
+        return m_tuningMode == "advanced" ? m_tuningTab : m_tuningMode == "basic" ? "basic" : "choose";
+    }
+    bool showSettingsSearch() const {
+        return modal != "tuning" || m_tuningMode == "advanced" || !m_settingsSearch.isEmpty();
+    }
     QString m_settingsCategory = "playback";
     QString m_settingsSearch;
     QString m_settingsFocus;

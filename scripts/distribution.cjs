@@ -5,6 +5,7 @@ const path = require('node:path');
 function distributionArgs(env = process.env) {
     return [
         'RHINE_DISTRIBUTION',
+        'RHINE_ENABLE_DSP',
         'RHINE_ENABLE_UPDATER',
         'RHINE_ENABLE_SENTRY',
         'RHINE_ENABLE_SQL_CACHE',

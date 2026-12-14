@@ -21,16 +21,17 @@ function check(system, expected, env = {}, error) {
 }
 
 test('community platform limits and npm overrides', () => {
-    check('Windows', 'UPDATER;SENTRY;SQL_CACHE;D3D12_BACKEND;FIDELITYFX');
-    check('Linux', 'UPDATER;SQL_CACHE;FIDELITYFX', { RHINE_ENABLE_SENTRY: 'ON' });
+    check('Windows', 'DSP;UPDATER;SENTRY;SQL_CACHE;D3D12_BACKEND;FIDELITYFX');
+    check('Linux', 'UPDATER;SQL_CACHE;FIDELITYFX', { RHINE_ENABLE_SENTRY: 'ON', RHINE_ENABLE_DSP: 'ON' });
     for (const system of ['Darwin', 'iOS']) {
-        check(system, 'UPDATER;SENTRY;SQL_CACHE', {
+        check(system, 'DSP;UPDATER;SENTRY;SQL_CACHE', {
             RHINE_ENABLE_FIDELITYFX: 'ON',
             RHINE_ENABLE_D3D12_BACKEND: 'ON',
         });
     }
     check('Windows', 'UPDATER;SENTRY', {
         RHINE_ENABLE_FIDELITYFX: 'OFF',
+        RHINE_ENABLE_DSP: 'OFF',
         RHINE_ENABLE_SQL_CACHE: 'OFF',
         RHINE_ENABLE_D3D12_BACKEND: 'OFF',
     });

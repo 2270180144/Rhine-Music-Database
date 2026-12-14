@@ -80,7 +80,7 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
     if (frame.isEmpty() || !std::isfinite(delta) || shortcutSettingsVisible()) {
         return;
     }
-    if (modal == "settings" && !compactSettingsOpen() &&
+    if ((modal == "settings" || modal == "tuning") && !compactSettingsOpen() &&
         (delta != 0 || steps.value_or(0) != 0 || distance.value_or(0.) != 0.)) {
         setExpandedPreference({});
     }

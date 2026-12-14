@@ -36,3 +36,40 @@ qt_add_qml_module(
     qml/WindowChrome.qml
     qml/Scene3D.qml
     qml/Overlay.qml)
+
+# Qt Creator 的普通构建也交付完整应用，不能依赖运行目录里的 output/resources。
+option(RHINE_PACKAGE_APP "Package resources and Qt libraries after a macOS CMake build" ON)
+if(APPLE
+   AND NOT IOS
+   AND RHINE_PACKAGE_APP)
+    find_program(RHINE_NPM_EXECUTABLE NAMES npm REQUIRED)
+    get_filename_component(RHINE_QT_KIT "${Qt6_DIR}/../../.." ABSOLUTE)
+    # 脚本、字体和场景数据改变时重新链接，确保 POST_BUILD 重新生成部署资源。
+    file(
+        GLOB_RECURSE
+        RHINE_RESOURCE_INPUTS
+        CONFIGURE_DEPENDS
+        "${CMAKE_SOURCE_DIR}/Resources/*"
+        "${CMAKE_SOURCE_DIR}/MusicBridge/client/*"
+        "${CMAKE_SOURCE_DIR}/MusicBridge/cantonese-data/*"
+        "${CMAKE_SOURCE_DIR}/Assets/*"
+        "${CMAKE_SOURCE_DIR}/scripts/*")
+    list(APPEND RHINE_RESOURCE_INPUTS "${CMAKE_SOURCE_DIR}/package.json"
+         "${CMAKE_SOURCE_DIR}/MusicBridge/worker.cjs"
+         "${CMAKE_SOURCE_DIR}/MusicBridge/lyrics-furigana.cjs"
+         "${CMAKE_SOURCE_DIR}/MusicBridge/lyrics-cantonese.cjs"
+         "${CMAKE_SOURCE_DIR}/MusicBridge/cantonese-dictionary.cjs"
+         "${CMAKE_SOURCE_DIR}/MusicBridge/package-lock.json")
+    set_property(
+        TARGET RhineMusicDatabase
+        APPEND
+        PROPERTY LINK_DEPENDS ${RHINE_RESOURCE_INPUTS})
+    add_custom_command(
+        TARGET RhineMusicDatabase
+        POST_BUILD
+        COMMAND "${RHINE_NPM_EXECUTABLE}" run package:cmake -- "$<TARGET_BUNDLE_DIR:RhineMusicDatabase>"
+                "${RHINE_QT_KIT}" "$<CONFIG>"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        COMMENT "Packaging standalone music panel resources and Qt runtime"
+        VERBATIM)
+endif()

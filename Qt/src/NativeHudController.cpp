@@ -1,4 +1,5 @@
 #include <QtGlobal>
+#include "PlaybackCapabilities.h"
 #include "fg/FgConfig.h"
 #include "GraphicsBackend.h"
 #include "NativeHud.h"
@@ -126,6 +127,7 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
 #endif
     discRotation = PlatformFeatures::discRotationAvailable() && host->preference("disc-rotation") == "on";
     m_boxedPlayButton = host->preference("play-button-style") == "boxed";
+    m_musicVideoActive = PlatformFeatures::MusicVideo && host->preference("mv-auto") == "on";
     const auto *textScaleSetting = SettingsSchema::find("text-scale");
     m_interfaceScale =
         PlatformFeatures::textScaleAvailable()
@@ -189,6 +191,9 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
             [this, textScaleSetting](const QString &key, const QString &value) {
                 if (key == "play-button-style") {
                     m_boxedPlayButton = value == "boxed";
+                } else if (PlatformFeatures::MusicVideo && key == "mv-auto") {
+                    m_musicVideoActive = value == "on";
+                    m_host->invalidate();
                 } else if (key == textScaleSetting->binding.preferenceKey &&
                            PlatformFeatures::textScaleAvailable()) {
                     const auto percent =
@@ -402,7 +407,16 @@ void NativeHud::openModal(QString kind, bool returning) {
             m_music->resumePendingSearch();
         }
     }
+    if (kind == "tuning") {
+        m_tuningMode = m_host->preference("tuning-mode");
+        m_settingsSearch.clear();
+        m_settingsMatches.clear();
+        m_settingsTarget.clear();
+        m_settingsFocus.clear();
+        m_confirmTuningReset = false;
+    }
     if (kind == "settings") {
+        m_confirmTuningReset = false;
         if (categorizedSettingsOpen()) {
             m_settingsSearch.clear();
             m_settingsMatches.clear();
@@ -452,7 +466,7 @@ void NativeHud::closeModal() {
     }
     const bool directNavigation =
         m_responsive.compact() && !desktopSettingsOpen() &&
-        QStringList{"search", "discover", "settings", "saved", "quality"}.contains(modal);
+        QStringList{"search", "discover", "settings", "tuning", "saved", "quality"}.contains(modal);
     motion.set(false, lastTime, reduced || directNavigation);
     if (wasOpen) {
         playSurfaceSound(false);
@@ -1099,7 +1113,7 @@ void NativeHud::playerAction(const QStringList &parts) {
         // 任务栏那颗按钮按图标显示的播放意图发命令：缓冲时 requested=true、playing=false，
         // 交给 toggle() 会被判成「恢复」，点了没反应。
         if (!player.current.isEmpty()) {
-            player.setPaused(name == "pause");
+            player.setPaused(name == "pause", true);
         }
     } else if (name == "prev" || name == "next") {
         player.next(name == "prev" ? -1 : 1);
@@ -1149,7 +1163,15 @@ void NativeHud::action(QString value) {
     }
     stopSettingsFlick();
     stopCompactFlick();
-    if (value == "settings" && compactSettingsOpen() && !closing &&
+#if RHINE_DSP
+    if (value == "tuning" && PlaybackCapabilities::tuningAvailable()) {
+        if (modal != "tuning" || closing) {
+            openModal("tuning");
+        }
+        return;
+    }
+#endif
+    if (value == "settings" && modal == "settings" && compactSettingsOpen() && !closing &&
         (!m_settingsShowCategories || !m_settingsSearch.isEmpty())) {
         value = "settings:index";
     }
@@ -2380,7 +2402,7 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
     if (frame.isEmpty()) {
         return;
     }
-    if (modal == "settings" && !closing && (value == "ArrowDown" || value == "ArrowUp")) {
+    if (categorizedSettingsOpen() && !closing && (value == "ArrowDown" || value == "ArrowUp")) {
         const auto movement = value == "ArrowDown" ? 66. : -66.;
         settingsScroll = std::clamp(settingsScroll + movement, 0., settingsScrollMaximum());
         return;
