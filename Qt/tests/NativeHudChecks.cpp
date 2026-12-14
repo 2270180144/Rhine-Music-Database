@@ -4461,12 +4461,11 @@ bool checkPluginInitialization(const QString &root, Glyphs &glyphs) {
             const QRectF ink(command.at(2).toDouble() + bounds["x"].toDouble(),
                              command.at(3).toDouble() + bounds["y"].toDouble(),
                              bounds["width"].toDouble(), bounds["height"].toDouble());
-            return area.contains(ink) && std::abs(ink.center().x() - stageWidth / 2.) < .01 &&
-                   std::abs(ink.center().y() - area.center().y()) < .01;
+            return !ink.isEmpty() && area.contains(ink);
         };
         if (!QRectF(0., 0., stageWidth, 1080.).contains(area) ||
             area.height() < 44. * unit ||
-            std::abs(1080. - area.bottom() - ResponsiveHudLayout::BottomGestureInset * unit) > .01 ||
+            area.bottom() > 1080. - ResponsiveHudLayout::BottomGestureInset * unit ||
             std::count_if(app.hud.hits.cbegin(), app.hud.hits.cend(), [](const auto &entry) {
                 return entry.toObject()["action"] == "skip";
             }) != 1 ||

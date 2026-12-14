@@ -1,11 +1,11 @@
-#include "Host.h"
-#if RHINE_SENTRY
-#include "SentryTelemetry.h"
-#endif
+#include "PluginService.h"
+#include <QTimer>
 #include "AppStorage.h"
+#include "PluginControl.h"
 #include "PluginInstaller.h"
+#include "PluginPackage.h"
 #include "PluginMarketRelease.h"
-#include "ProviderRegistry.h"
+#include "PluginMarketSource.h"
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
@@ -14,7 +14,6 @@
 #include <QImageReader>
 #include <QJsonDocument>
 #include <QNetworkReply>
-#include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
 #include <QUuid>
@@ -22,152 +21,9 @@
 #include <utility>
 
 namespace {
-const QString MarketRepository = QStringLiteral("Rhine-Music-Database/Rhine-Plugin-Market");
-const QString MarketApi = QStringLiteral("https://api.github.com/repos/") + MarketRepository + "/releases";
-const QString MarketDownloads = QStringLiteral("https://github.com/") + MarketRepository + "/releases/download/";
-const QString MarketProxy = QStringLiteral("https://plugin.mikequ.top");
 constexpr qint64 MarketIndexLimit = 8 * 1024 * 1024;
 constexpr int MarketDownloadTimeoutMs = 120000;
 constexpr int MarketSourceTimeoutMs = 30000;
-
-QList<QUrl> marketMirrors(const QUrl &upstream, const QString &proxyPath) {
-    static const QStringList prefixes{
-        "https://gh-proxy.org/", "https://v4.gh-proxy.org/", "https://v6.gh-proxy.org/",
-        "https://cdn.gh-proxy.org/", "https://axisnow.gh-proxy.org/",
-    };
-    QList<QUrl> urls{upstream};
-    for (const auto &prefix : prefixes) {
-        urls.append(QUrl(prefix + upstream.toString(QUrl::FullyEncoded)));
-    }
-    urls.append(QUrl(MarketProxy + proxyPath));
-    return urls;
-}
-
-struct MarketPackage {
-    QString id;
-    QString name;
-    QString version;
-    QString sha256;
-    qint64 size;
-};
-
-struct MarketIndexAsset {
-    QList<QUrl> urls;
-    QByteArray sha256;
-};
-
-QByteArray readSha256Digest(const QString &value) {
-    static const QRegularExpression digest(QStringLiteral(R"(\Asha256:([0-9a-f]{64})\z)"));
-    const auto match = digest.match(value);
-    return match.hasMatch() ? match.captured(1).toLatin1() : QByteArray();
-}
-
-bool isSameMarketSite(const QUrl &index, const QUrl &target) {
-    if (index.isLocalFile()) {
-        return target.isLocalFile();
-    }
-    return target.scheme() == "https" && target.host() == index.host() &&
-           target.port(443) == index.port(443);
-}
-
-MarketPackage readMarketPackage(const QJsonObject &file) {
-    // 发布包以 <id>-<SemVer>.rhineplugin 命名，文件名中的下划线表示构建元数据的加号。
-    static const QRegularExpression filename(QStringLiteral(
-        R"(\A([a-z0-9-]{1,40}?)-((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))"
-        R"((?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:_[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?))"
-        R"(\.rhineplugin\z)"));
-    const auto name = file["name"].toString();
-    const auto identity = filename.match(name);
-    const auto hash = readSha256Digest(file["digest"].toString());
-    const auto id = identity.captured(1);
-    const auto size = file["size"].toInteger();
-    if (!PluginInstaller::validId(id) || hash.isEmpty() ||
-        size <= 0 || size > PluginInstaller::MaxPackageBytes) {
-        return {};
-    }
-    auto version = identity.captured(2);
-    version.replace('_', '+');
-    return {id, name, version, QString::fromLatin1(hash), size};
-}
-
-MarketIndexAsset findMarketIndexAsset(const QJsonArray &files, const QUrl &index, const QString &tag,
-                                      bool useMirrors, bool isOfficialMarket) {
-    for (const auto &entry : files) {
-        const auto file = entry.toObject();
-        if (file["name"].toString() != "index.json") {
-            continue;
-        }
-        const auto sha256 = readSha256Digest(file["digest"].toString());
-        if (useMirrors) {
-            if (PluginMarketRelease::version(tag).isNull() || !tag.startsWith('v')) {
-                return {};
-            }
-            const auto path = QStringLiteral("/releases/download/") + tag + "/index.json";
-            return {marketMirrors(QUrl(MarketDownloads + tag + "/index.json"), path), sha256};
-        }
-        const auto download = file["download_url"].toString(file["browser_download_url"].toString());
-        const auto assetUrl = index.resolved(QUrl(download));
-        const auto releasePath = QStringLiteral("/releases/download/") + tag + "/index.json";
-        if (download.isEmpty() || !assetUrl.isValid() || !isSameMarketSite(index, assetUrl) ||
-            !assetUrl.userInfo().isEmpty() || assetUrl.fileName() != "index.json" ||
-            (isOfficialMarket && assetUrl.path() != releasePath)) {
-            return {};
-        }
-        return {{assetUrl}, sha256};
-    }
-    return {};
-}
-
-QJsonArray readMarketIndex(const QJsonDocument &document, const QUrl &index, const QString &tag,
-                           bool useMirrors, bool isOfficialMarket) {
-    static const QRegularExpression sha256Pattern(QStringLiteral(R"(\A[0-9a-f]{64}\z)"));
-    QJsonArray plugins;
-    QSet<QString> seen;
-    const auto releasePrefix = MarketDownloads + tag + "/";
-    const auto officialPathPrefix = QStringLiteral("/releases/download/") + tag + "/";
-    for (const auto &entry : document.object()["plugins"].toArray()) {
-        const auto value = entry.toObject();
-        const auto id = value["id"].toString();
-        const auto version = value["version"].toString();
-        const auto package = value["package"].toObject();
-        const auto rawUrl = package["url"].toString();
-        const auto size = package["size"].toInteger();
-        const auto sha256 = package["sha256"].toString();
-        if (!PluginInstaller::validId(id) || seen.contains(id) || version.isEmpty() ||
-            size <= 0 || size > PluginInstaller::MaxPackageBytes || !sha256Pattern.match(sha256).hasMatch()) {
-            continue;
-        }
-        QUrl packageUrl;
-        if (useMirrors) {
-            if (!rawUrl.startsWith(releasePrefix)) {
-                continue;
-            }
-            packageUrl = QUrl(rawUrl);
-            const auto fileName = rawUrl.sliced(releasePrefix.size());
-            if (!packageUrl.isValid() || !packageUrl.userInfo().isEmpty() || fileName.isEmpty() ||
-                fileName.contains('/') || !fileName.endsWith(".rhineplugin")) {
-                continue;
-            }
-        } else {
-            packageUrl = index.resolved(QUrl(rawUrl));
-            const auto fileName = packageUrl.fileName();
-            if (rawUrl.isEmpty() || !packageUrl.isValid() || !isSameMarketSite(index, packageUrl) ||
-                !packageUrl.userInfo().isEmpty() || !fileName.endsWith(".rhineplugin") ||
-                (isOfficialMarket && packageUrl.path() != officialPathPrefix + fileName)) {
-                continue;
-            }
-        }
-        seen.insert(id);
-        const auto displayName = value["name"].toString();
-        plugins.append(QJsonObject{{"id", id},
-                                   {"name", displayName.isEmpty() ? id : displayName},
-                                   {"version", version},
-                                   {"package", QJsonObject{{"url", packageUrl.toString()},
-                                                           {"size", size},
-                                                           {"sha256", sha256}}}});
-    }
-    return plugins;
-}
 
 struct PackageTransfer {
     QCryptographicHash digest{QCryptographicHash::Sha256};
@@ -246,87 +102,10 @@ void raceMarketReplies(QNetworkAccessManager &network, QObject *owner, const QLi
 }
 }
 
-QString Host::pluginRoot() const {
-    return AppStorage::dataDirectory() + "/plugins";
-}
-
-QJsonObject Host::pluginControlRequest(const QString &control) const {
-    const auto userRoot = pluginRoot();
-    return {{"control", control},
-            {"root", QDir(root).absolutePath()},
-            {"userRoot", QFileInfo(userRoot).isSymLink() ? QString() : userRoot},
-            {"disabled", QJsonArray::fromStringList(disabledPlugins())}};
-}
-
-void Host::refreshPluginCatalog(bool reloadService) {
-    m_pluginCatalog = {};
-    m_pluginRuntimeProblems = {};
-    QString error;
-    if (remote) {
-        const auto method =
-            reloadService ? QStringLiteral("host.reloadPlugins") : QStringLiteral("host.pluginCatalog");
-        m_pluginCatalog = remote->call(method, {}, 10000);
-        m_pluginRuntimeProblems = m_pluginCatalog.take("runtimeProblems").toObject();
-        error = remote->error();
-    } else if (!installedPluginManifests().isEmpty()) {
-        m_pluginCatalog =
-            PluginInstaller::runSynchronously(root, pluginControlRequest("plugins.discover"), error);
-    }
-    if (!error.isEmpty()) {
-        m_pluginCatalog["error"] = error;
-    }
-    ProviderRegistry::instance().load(root, m_pluginCatalog["accepted"].toArray());
-#if RHINE_SENTRY
-    RhineSentry::pluginVersions();
-#endif
-}
-
-QJsonObject Host::pluginCatalog() const {
-    auto result = m_pluginCatalog;
-    result["runtimeProblems"] = m_pluginRuntimeProblems;
-    return result;
-}
-
-void Host::markPluginRuntimeFailure(const QString &id, const QString &reason) {
-    if (!PluginInstaller::validId(id) || m_pluginRuntimeProblems.contains(id)) {
-        return;
-    }
-    const auto message = reason.isEmpty() ? QStringLiteral("插件初始化失败") : reason.left(250);
-    m_pluginRuntimeProblems[id] = message;
-    emit pluginRuntimeFailed(id, message);
-    emit invalidated();
-}
-
-QString Host::pluginProblem(const QString &id) const {
-    if (m_pluginRuntimeProblems.contains(id)) {
-        return m_pluginRuntimeProblems[id].toString();
-    }
-    for (const auto &value : m_pluginCatalog["problems"].toArray()) {
-        const auto problem = value.toObject();
-        const auto problemId = problem["id"].toString(problem["directory"].toString());
-        if (problemId == id && problem["code"].toString() != "plugin.disabled") {
-            return problem["message"].toString();
-        }
-    }
-    return m_pluginCatalog["error"].toString();
-}
-
-QString Host::pluginDirectory(const QString &id) const {
-    if (!PluginInstaller::validId(id)) {
-        return {};
-    }
-    const auto user = pluginRoot() + "/" + id;
-    if (QFileInfo(user).isDir() && !QFileInfo(user).isSymLink()) {
-        return user;
-    }
-    const auto bundled = QDir(root).absoluteFilePath("MusicBridge/local-plugins/" + id);
-    return QFileInfo(bundled).isDir() && !QFileInfo(bundled).isSymLink() ? bundled : QString();
-}
-
-void Host::updateMarketplaceComparisons() {
+void PluginInstallSession::updateMarketplaceComparisons() {
     QJsonObject pairs;
     QHash<QString, QString> installed;
-    for (const auto &value : installedPluginManifests()) {
+    for (const auto &value : catalog.installedPluginManifests()) {
         const auto manifest = value.toObject();
         installed.insert(manifest["id"].toString(), manifest["version"].toString());
     }
@@ -340,80 +119,20 @@ void Host::updateMarketplaceComparisons() {
     m_marketComparisons = {};
     if (!pairs.isEmpty()) {
         QString error;
-        const auto result = PluginInstaller::runSynchronously(
+        const auto result = PluginControl::runSynchronously(
             root, {{"control", "plugins.compare"}, {"pairs", pairs}}, error);
         m_marketComparisons = result["comparisons"].toObject();
     }
 }
 
-QJsonArray Host::installedPluginManifests() const {
-    QMap<QString, QJsonObject> byId;
-    const QStringList roots{pluginRoot(), QDir(root).absoluteFilePath("MusicBridge/local-plugins")};
-    for (const auto &directory : roots) {
-        QDir plugins(directory);
-        if (!plugins.exists() || QFileInfo(directory).isSymLink()) {
-            continue;
-        }
-        for (const auto &entry : plugins.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
-            if (entry.fileName().startsWith('.') || entry.isSymLink()) {
-                continue;
-            }
-            QFile manifestFile(entry.absoluteFilePath() + "/manifest.json");
-            if (QFileInfo(manifestFile).isSymLink() || !manifestFile.open(QIODevice::ReadOnly) ||
-                manifestFile.size() > 1024 * 1024) {
-                continue;
-            }
-            auto manifest = QJsonDocument::fromJson(manifestFile.readAll()).object();
-            const auto id = manifest["id"].toString(entry.fileName());
-            if (!PluginInstaller::validId(id) || byId.contains(id)) {
-                continue;
-            }
-            manifest["id"] = id;
-            byId.insert(id, manifest);
-        }
-    }
-    QJsonArray values;
-    for (const auto &manifest : byId) {
-        values.append(manifest);
-    }
-    return values;
-}
-QStringList Host::disabledPlugins() const {
-    QFile file(AppStorage::dataDirectory() + "/plugins-state.json");
-    if (!file.open(QIODevice::ReadOnly)) {
-        return {};
-    }
-    const auto document = QJsonDocument::fromJson(file.readAll()).object();
-    const auto disabled = document["disabled"].toArray();
-    QStringList values;
-    for (const auto &value : disabled) {
-        if (value.isString()) {
-            values.append(value.toString());
-        }
-    }
-    return values;
-}
-bool Host::writeDisabledPlugins(const QStringList &disabled) {
-    const auto directory = AppStorage::dataDirectory();
-    if (!QDir().mkpath(directory)) {
-        return false;
-    }
-    QSaveFile file(directory + "/plugins-state.json");
-    if (!file.open(QIODevice::WriteOnly) || !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner)) {
-        return false;
-    }
-    const auto bytes = QJsonDocument(QJsonObject{{"disabled", QJsonArray::fromStringList(disabled)}})
-                           .toJson(QJsonDocument::Compact);
-    return file.write(bytes) == bytes.size() && file.commit();
-}
-QJsonArray Host::pluginManagerState() const {
+QJsonArray PluginInstallSession::pluginManagerState() const {
     QHash<QString, QString> marketVersions;
     for (const auto &entry : marketplacePlugins) {
         const auto value = entry.toObject();
         marketVersions.insert(value["id"].toString(), value["version"].toString());
     }
     QJsonArray values;
-    for (const auto &manifest : installedPluginManifests()) {
+    for (const auto &manifest : catalog.installedPluginManifests()) {
         const auto value = manifest.toObject();
         const auto id = value["id"].toString();
         const auto version = value["version"].toString();
@@ -426,22 +145,22 @@ QJsonArray Host::pluginManagerState() const {
             {"updateAvailable", m_marketComparisons[id].toInt() > 0},
             {"publisher", value["publisher"].toString()},
             {"license", value["license"].toString()},
-            {"enabled", pluginEnabled(id)},
-            {"compatibilityProblem", pluginProblem(id)},
+            {"enabled", catalog.pluginEnabled(id)},
+            {"compatibilityProblem", catalog.pluginProblem(id)},
             {"userInstalled", QDir(AppStorage::dataDirectory() + "/plugins/" + id).exists()},
         });
     }
     return values;
 }
-QJsonObject Host::pluginDetail(QString id) const {
-    for (const auto &manifest : installedPluginManifests()) {
+QJsonObject PluginInstallSession::pluginDetail(QString id) const {
+    for (const auto &manifest : catalog.installedPluginManifests()) {
         const auto value = manifest.toObject();
         if (value["id"].toString() == id) {
             auto result = value;
-            result["enabled"] = pluginEnabled(id);
-            result["compatibilityProblem"] = pluginProblem(id);
+            result["enabled"] = catalog.pluginEnabled(id);
+            result["compatibilityProblem"] = catalog.pluginProblem(id);
             result["installed"] = true;
-            result["canLogin"] = pluginSupportsLogin(id);
+            result["canLogin"] = catalog.pluginSupportsLogin(id);
             result["userInstalled"] = QDir(AppStorage::dataDirectory() + "/plugins/" + id).exists();
             for (const auto &entry : marketplacePlugins) {
                 const auto market = entry.toObject();
@@ -466,15 +185,18 @@ QJsonObject Host::pluginDetail(QString id) const {
     }
     return {};
 }
-QString Host::marketplaceUrl() const {
-    static const QString fallback = MarketApi + "/latest";
-    const auto configured = qEnvironmentVariable("RHINE_PLUGIN_MARKETPLACE_URL");
-    return configured.isEmpty() ? fallback : configured;
+void PluginInstallSession::recover() {
+    marketplaceStatus = PluginInstaller::recover(catalog.pluginRoot());
 }
-QJsonObject Host::pluginMarketplaceState() const {
+
+QString PluginInstallSession::marketplaceUrl() const {
+    const auto configured = qEnvironmentVariable("RHINE_PLUGIN_MARKETPLACE_URL");
+    return configured.isEmpty() ? PluginMarketSource::defaultUrl() : configured;
+}
+QJsonObject PluginInstallSession::pluginMarketplaceState() const {
     QHash<QString, QString> installedVersions;
     QHash<QString, QString> installedNames;
-    for (const auto &manifest : installedPluginManifests()) {
+    for (const auto &manifest : catalog.installedPluginManifests()) {
         const auto value = manifest.toObject();
         installedVersions.insert(value["id"].toString(), value["version"].toString());
         installedNames.insert(value["id"].toString(), value["display"].toObject()["name"].toString());
@@ -493,7 +215,7 @@ QJsonObject Host::pluginMarketplaceState() const {
         }
         value["name"] = displayName;
         value["installedVersion"] = installedVersion;
-        value["canLogin"] = pluginSupportsLogin(id);
+        value["canLogin"] = catalog.pluginSupportsLogin(id);
         value["updateAvailable"] = updateAvailable;
         if (updateAvailable) {
             ++updatesAvailable;
@@ -515,7 +237,7 @@ QJsonObject Host::pluginMarketplaceState() const {
             {"compatibilityNotice", marketplaceCompatibilityNotice},
             {"plugins", plugins}};
 }
-void Host::updateMarketplaceInstallProgress(bool force) {
+void PluginInstallSession::updateMarketplaceInstallProgress(bool force) {
     if (!marketplaceInstalling) {
         return;
     }
@@ -535,16 +257,16 @@ void Host::updateMarketplaceInstallProgress(bool force) {
         emit invalidated();
     }
 }
-bool Host::pluginUpdateAvailable(QString id) const {
+bool PluginInstallSession::pluginUpdateAvailable(QString id) const {
     return m_marketComparisons[id].toInt() > 0;
 }
-void Host::checkPluginUpdates() {
-    if (installedPluginManifests().isEmpty()) {
+void PluginInstallSession::checkPluginUpdates() {
+    if (catalog.installedPluginManifests().isEmpty()) {
         return;
     }
     refreshPluginMarketplace();
 }
-void Host::refreshPluginMarketplace() {
+void PluginInstallSession::refreshPluginMarketplace() {
     const QUrl index(marketplaceUrl());
     if (offline && !index.isLocalFile()) {
         marketplaceStatus = QStringLiteral("离线模式，可导入本地插件包");
@@ -563,51 +285,12 @@ void Host::refreshPluginMarketplace() {
     marketplaceLoading = true;
     marketplaceStatus = QStringLiteral("正在读取插件市场…");
     emit invalidated();
-    const auto client = PluginMarketRelease::version(PluginInstaller::clientVersion());
-    const bool useMirrors = index == QUrl(MarketApi + "/latest");
-    const bool isOfficialMarket = useMirrors || index == QUrl(MarketProxy + "/api/files");
+    const auto client = PluginMarketRelease::version(PluginControl::clientVersion());
+    const PluginMarketSource source(index);
     const auto finishError = [this](const QString &error) {
         marketplaceLoading = false;
         marketplaceStatus = error;
         emit invalidated();
-    };
-    const auto pluginsForRelease = [index, useMirrors, isOfficialMarket](const QJsonArray &files, const QString &tag) {
-        QJsonArray plugins;
-        QSet<QString> seen;
-        for (const auto &entry : files) {
-            const auto file = entry.toObject();
-            const auto package = readMarketPackage(file);
-            if (package.id.isEmpty() || seen.contains(package.id)) {
-                continue;
-            }
-            QUrl packageUrl;
-            if (useMirrors) {
-                if (PluginMarketRelease::version(tag).isNull() || !tag.startsWith('v')) {
-                    continue;
-                }
-                packageUrl = QUrl(MarketDownloads + tag + "/" + package.name);
-            } else {
-                const auto download = file["download_url"].toString(file["browser_download_url"].toString());
-                packageUrl = index.resolved(QUrl(download));
-                const auto sameSite = index.isLocalFile()
-                                          ? packageUrl.isLocalFile()
-                                          : packageUrl.scheme() == "https" && packageUrl.host() == index.host() &&
-                                                packageUrl.port(443) == index.port(443);
-                const auto releasePath = "/releases/download/" + tag + "/" + package.name;
-                if (download.isEmpty() || !packageUrl.isValid() || !sameSite ||
-                    !packageUrl.userInfo().isEmpty() || packageUrl.fileName() != package.name ||
-                    (isOfficialMarket && packageUrl.path() != releasePath)) {
-                    continue;
-                }
-            }
-            seen.insert(package.id);
-            plugins.append(QJsonObject{{"id", package.id},
-                                       {"version", package.version},
-                                       {"package", QJsonObject{{"url", packageUrl.toString()},
-                                                               {"size", package.size},
-                                                               {"sha256", package.sha256}}}});
-        }
-        return plugins;
     };
     const auto apply = [this](const QJsonArray &plugins, bool olderRelease) {
         marketplacePlugins = plugins;
@@ -632,25 +315,18 @@ void Host::refreshPluginMarketplace() {
         marketplaceLoading = false;
         emit invalidated();
     };
-    const auto resolveRelease = [this, index, useMirrors, isOfficialMarket, pluginsForRelease, apply,
-                                 finishError](const QJsonArray &files, const QString &tag, bool olderRelease) {
-        const auto fallback = pluginsForRelease(files, tag);
-        const auto indexAsset = findMarketIndexAsset(files, index, tag, useMirrors, isOfficialMarket);
+    const auto resolveRelease = [this, source, apply, finishError](const QJsonArray &files,
+                                                                   const QString &tag, bool olderRelease) {
+        const auto fallback = source.packages(files, tag);
+        const auto indexAsset = source.indexAsset(files, tag);
         if (indexAsset.urls.isEmpty()) {
             apply(fallback, olderRelease);
             return;
         }
-        const auto finishFromBytes = [index, tag, useMirrors, isOfficialMarket, indexAsset, fallback,
-                                      olderRelease, apply, finishError](const QByteArray &bytes) {
-            if (!bytes.isEmpty() &&
-                (indexAsset.sha256.isEmpty() ||
-                 QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() == indexAsset.sha256)) {
-                const auto parsed =
-                    readMarketIndex(QJsonDocument::fromJson(bytes), index, tag, useMirrors, isOfficialMarket);
-                if (!parsed.isEmpty()) {
-                    apply(parsed, olderRelease);
-                    return;
-                }
+        const auto finishIndex = [fallback, olderRelease, apply, finishError](const QJsonArray &parsed) {
+            if (!parsed.isEmpty()) {
+                apply(parsed, olderRelease);
+                return;
             }
             if (!fallback.isEmpty()) {
                 apply(fallback, olderRelease);
@@ -661,33 +337,28 @@ void Host::refreshPluginMarketplace() {
         if (indexAsset.urls.first().isLocalFile()) {
             QFile file(indexAsset.urls.first().toLocalFile());
             const auto bytes = file.open(QIODevice::ReadOnly) ? file.read(MarketIndexLimit) : QByteArray();
-            finishFromBytes(bytes.size() < MarketIndexLimit ? bytes : QByteArray());
+            finishIndex(bytes.size() < MarketIndexLimit ? source.parseIndex(bytes, indexAsset.sha256, tag)
+                                                        : QJsonArray{});
             return;
         }
-        const auto accepts = [index, tag, useMirrors, isOfficialMarket, indexAsset](QNetworkReply *reply) {
+        // 胜出的响应已经完成校验和解析，交接结果时不再重复解析或计算摘要。
+        const auto parsed = std::make_shared<QJsonArray>();
+        const auto accepts = [source, tag, hash = indexAsset.sha256, parsed](QNetworkReply *reply) {
             if (reply->bytesAvailable() >= MarketIndexLimit) {
                 return false;
             }
-            const auto bytes = reply->peek(reply->bytesAvailable());
-            if (!indexAsset.sha256.isEmpty() &&
-                QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() != indexAsset.sha256) {
-                return false;
-            }
-            return !readMarketIndex(QJsonDocument::fromJson(bytes), index, tag, useMirrors, isOfficialMarket)
-                        .isEmpty();
+            *parsed = source.parseIndex(reply->readAll(), hash, tag);
+            return !parsed->isEmpty();
         };
-        raceMarketReplies(network, this, indexAsset.urls, 20000, MarketIndexLimit, true, useMirrors, accepts,
-                          [finishFromBytes](QNetworkReply *reply, const QUrl &) {
-                              if (!reply) {
-                                  finishFromBytes({});
-                                  return;
+        raceMarketReplies(network, this, indexAsset.urls, 20000, MarketIndexLimit, true, source.useMirrors,
+                          accepts, [parsed, finishIndex](QNetworkReply *reply, const QUrl &) {
+                              if (reply) {
+                                  reply->deleteLater();
                               }
-                              const auto bytes = reply->readAll();
-                              reply->deleteLater();
-                              finishFromBytes(bytes);
+                              finishIndex(*parsed);
                           });
     };
-    readMarketplaceJson(index, [this, index, client, useMirrors, isOfficialMarket, pluginsForRelease,
+    readMarketplaceJson(index, [this, source, client,
                                 resolveRelease, finishError](const QJsonDocument &document, const QString &error) {
         if (!error.isEmpty()) {
             finishError(error);
@@ -700,24 +371,17 @@ void Host::refreshPluginMarketplace() {
             return;
         }
         const auto latestTag = PluginMarketRelease::latestTag(latest);
-        if (PluginMarketRelease::canUseLatest(latest, client, isOfficialMarket)) {
+        if (PluginMarketRelease::canUseLatest(latest, client, source.isOfficialMarket)) {
             resolveRelease(files.toArray(), latestTag, false);
             return;
         }
 
-        const auto history = useMirrors ? QUrl(MarketApi)
-                                         : index.resolved(QUrl(index.isLocalFile() ? "releases.json" : "releases"));
         const auto latestVersion = PluginMarketRelease::version(latestTag);
-        const auto selectRelease = [client, latestVersion, isOfficialMarket, pluginsForRelease](
-                                       const QJsonDocument &document) {
-            return PluginMarketRelease::newestCompatible(
-                document.array(), client, latestVersion, isOfficialMarket,
-                [&pluginsForRelease](const QJsonObject &release) {
-                    return !pluginsForRelease(release["assets"].toArray(), release["tag_name"].toString()).isEmpty();
-                });
+        const auto selectRelease = [client, latestVersion, source](const QJsonDocument &document) {
+            return source.newestCompatible(document.array(), client, latestVersion);
         };
         readMarketplaceJson(
-            history,
+            source.historyUrl(),
             [this, latestTag, selectRelease, resolveRelease, finishError](
                 const QJsonDocument &document, const QString &historyError) {
                 if (!historyError.isEmpty() || !document.isArray()) {
@@ -741,7 +405,7 @@ void Host::refreshPluginMarketplace() {
     });
 }
 
-void Host::readMarketplaceJson(const QUrl &index,
+void PluginInstallSession::readMarketplaceJson(const QUrl &index,
                                std::function<void(const QJsonDocument &, const QString &)> done,
                                std::function<bool(const QJsonDocument &)> prefersHistory) {
     if (index.isLocalFile()) {
@@ -758,12 +422,10 @@ void Host::readMarketplaceJson(const QUrl &index,
         done(QJsonDocument::fromJson(bytes), {});
         return;
     }
-    const bool isLatest = index == QUrl(MarketApi + "/latest");
-    const bool useMirrors = isLatest || index == QUrl(MarketApi);
-    const auto urls = useMirrors ? marketMirrors(index, isLatest ? "/api/files" : "/api/releases")
-                                 : QList<QUrl>{index};
+    const auto urls = PluginMarketSource::releaseUrls(index);
+    const bool useMirrors = urls.size() > 1;
     const auto sawHistory = std::make_shared<bool>(false);
-    const auto accepts = [isLatest, useMirrors, prefersHistory, sawHistory](QNetworkReply *reply) {
+    const auto accepts = [useMirrors, prefersHistory, sawHistory](QNetworkReply *reply) {
         if (reply->bytesAvailable() >= MarketIndexLimit) {
             return false;
         }
@@ -779,13 +441,7 @@ void Host::readMarketplaceJson(const QUrl &index,
         if (!useMirrors) {
             return !document.isNull();
         }
-        const auto release = document.object();
-        const auto tag = PluginMarketRelease::latestTag(release);
-        const auto files = PluginMarketRelease::latestAssets(release).toArray();
-        return tag.startsWith('v') && !PluginMarketRelease::version(tag).isNull() &&
-               std::any_of(files.begin(), files.end(), [](const QJsonValue &file) {
-                   return !readMarketPackage(file.toObject()).id.isEmpty();
-               });
+        return PluginMarketSource::hasReleasePackage(document.object());
     };
     raceMarketReplies(network, this, urls, 20000, MarketIndexLimit, true, useMirrors, accepts,
                       [done = std::move(done), sawHistory](QNetworkReply *reply, const QUrl &) {
@@ -821,7 +477,7 @@ QString copyPluginFile(QIODevice &source, QSaveFile &destination, qint64 limit) 
 }
 }
 
-void Host::downloadPluginPackage(const QList<QUrl> &urls, const QString &path,
+void PluginInstallSession::downloadPluginPackage(const QList<QUrl> &urls, const QString &path,
                                  qint64 size, const QByteArray &sha256, bool useMirrors,
                                  QDeadlineTimer deadline, TextReply done) {
     if (deadline.hasExpired()) {
@@ -969,11 +625,11 @@ void Host::downloadPluginPackage(const QList<QUrl> &urls, const QString &path,
     });
 }
 
-QString Host::beginPluginInstall(const QString &id) {
+QString PluginInstallSession::beginPluginInstall(const QString &id) {
     if (m_pluginStaging) {
         return QStringLiteral("请先完成当前插件安装");
     }
-    const auto directory = pluginRoot();
+    const auto directory = catalog.pluginRoot();
     if (!QDir().mkpath(directory) || QFileInfo(directory).isSymLink()) {
         return QStringLiteral("无法创建插件目录");
     }
@@ -1006,16 +662,16 @@ QString Host::beginPluginInstall(const QString &id) {
 }
 
 /** 所有来源先生成应用私有候选目录。校验器仅解析数据并返回给确认页。 */
-void Host::preparePlugin(QString source, QString kind, QString origin, const QJsonObject &expected) {
-    auto request = pluginControlRequest("plugins.validate");
+void PluginInstallSession::preparePlugin(QString source, QString kind, QString origin, const QJsonObject &expected) {
+    auto request = catalog.pluginControlRequest("plugins.validate");
     request["kind"] = kind;
     request["path"] = source;
     request["stagedPath"] = m_pluginStaging->filePath("candidate");
     request["expected"] = expected;
-    PluginInstaller::run(this, root, request, [this, origin](QJsonObject result, QString error) {
+    PluginControl::run(this, root, request, [this, origin](QJsonObject result, QString error) {
         const auto manifest = result["manifest"].toObject();
         const auto id = manifest["id"].toString();
-        if (!error.isEmpty() || !PluginInstaller::validId(id)) {
+        if (!error.isEmpty() || !PluginPackage::validId(id)) {
             finishPluginInstall(error.isEmpty() ? QStringLiteral("插件校验结果无效") : error);
             return;
         }
@@ -1023,7 +679,7 @@ void Host::preparePlugin(QString source, QString kind, QString origin, const QJs
         const auto installed = current["installed"].toBool() ? current["version"].toString() : QString();
         auto action = current["installed"].toBool() ? QStringLiteral("覆盖安装") : QStringLiteral("新安装");
         if (!installed.isEmpty()) {
-            const auto compared = PluginInstaller::runSynchronously(
+            const auto compared = PluginControl::runSynchronously(
                 root,
                 {{"control", "plugins.compare"},
                  {"pairs", QJsonObject{{id, QJsonArray{manifest["version"], installed}}}}},
@@ -1045,14 +701,14 @@ void Host::preparePlugin(QString source, QString kind, QString origin, const QJs
                                        {"installedVersion", installed},
                                        {"format", result["format"]},
                                        {"compatibility", result["compatibility"]},
-                                       {"clientVersion", PluginInstaller::clientVersion()},
-                                       {"willEnable", !disabledPlugins().contains(id)}};
+                                       {"clientVersion", PluginControl::clientVersion()},
+                                       {"willEnable", !catalog.disabledPlugins().contains(id)}};
         const auto icon = manifest["display"].toObject()["icon"].toString();
         auto imageFormat = QFileInfo(icon).suffix().toLower().toLatin1();
         if (imageFormat == "jpg") {
             imageFormat = "jpeg";
         }
-        if (PluginInstaller::relativePath(icon) &&
+        if (PluginPackage::relativePath(icon) &&
             QList<QByteArray>{"png", "jpeg", "webp"}.contains(imageFormat)) {
             const auto iconPath = m_pluginStaging->filePath("candidate/" + icon);
             QImageReader reader(iconPath, imageFormat);
@@ -1075,7 +731,7 @@ void Host::preparePlugin(QString source, QString kind, QString origin, const QJs
     });
 }
 
-void Host::finishPluginInstall(const QString &error) {
+void PluginInstallSession::finishPluginInstall(const QString &error) {
     m_preparedPlugin = {};
     m_pluginStageLease.reset();
     m_pluginStaging.reset();
@@ -1087,14 +743,14 @@ void Host::finishPluginInstall(const QString &error) {
     emit invalidated();
 }
 
-void Host::cancelPluginInstall() {
+void PluginInstallSession::cancelPluginInstall() {
     if (!m_preparedPlugin.isEmpty()) {
         marketplaceStatus = QStringLiteral("已取消插件安装");
         finishPluginInstall({});
     }
 }
 
-void Host::confirmPluginInstall() {
+void PluginInstallSession::confirmPluginInstall() {
     if (!m_pluginStaging || m_preparedPlugin.isEmpty() || marketplaceInstalling) {
         return;
     }
@@ -1108,24 +764,24 @@ void Host::confirmPluginInstall() {
     marketplaceInstalling = true;
     marketplaceStatus = QStringLiteral("正在安装插件…");
     emit invalidated();
-    auto check = pluginControlRequest("plugins.inspect");
+    auto check = catalog.pluginControlRequest("plugins.inspect");
     check["path"] = path;
     check["expected"] = expected;
     check["requireDeclarations"] = approval["format"] == "zip";
     const auto complete = [this, approvedManifest, approval, id, path, check](QJsonObject, QString error) {
         if (error.isEmpty()) {
-            error = PluginInstaller::commit(pluginRoot(), id, path, [&] {
+            error = PluginInstaller::commit(catalog.pluginRoot(), id, path, [&] {
                 const auto current = pluginDetail(id);
                 const auto version =
                     current["installed"].toBool() ? current["version"].toString() : QString();
                 if (version != approval["installedVersion"].toString()) {
                     return QStringLiteral("已安装的插件版本发生变化，请重新打开安装包");
                 }
-                if ((!disabledPlugins().contains(id)) != approval["willEnable"].toBool()) {
+                if ((!catalog.disabledPlugins().contains(id)) != approval["willEnable"].toBool()) {
                     return QStringLiteral("插件启用状态发生变化，请重新打开安装包");
                 }
                 QString checkError;
-                const auto verified = PluginInstaller::runSynchronously(root, check, checkError);
+                const auto verified = PluginControl::runSynchronously(root, check, checkError);
                 if (checkError.isEmpty() && verified["manifest"].toObject() != approvedManifest) {
                     return QStringLiteral("暂存的插件已改变，请重新导入");
                 }
@@ -1136,23 +792,23 @@ void Host::confirmPluginInstall() {
             const auto name = approvedManifest["display"].toObject()["name"].toString(id);
             marketplaceInstallProgress = 1;
             marketplaceStatus = QStringLiteral("已安装 ") + name;
-            reloadPlugins();
+            emit reloadRequested();
         }
         finishPluginInstall(error);
     };
     if (approval["willEnable"].toBool()) {
-        auto request = pluginControlRequest("plugins.initialize");
+        auto request = catalog.pluginControlRequest("plugins.initialize");
         request["path"] = path;
         request["scratchPath"] = m_pluginStaging->path();
         request["expected"] = expected;
         request["requireDeclarations"] = approval["format"] == "zip";
-        PluginInstaller::run(this, root, request, complete);
+        PluginControl::run(this, root, request, complete);
     } else {
         complete({}, {});
     }
 }
 
-QString Host::installMarketplacePlugin(QString id) {
+QString PluginInstallSession::installMarketplacePlugin(QString id) {
     QJsonObject entry;
     for (const auto &value : marketplacePlugins) {
         if (value.toObject()["id"].toString() == id) {
@@ -1160,7 +816,7 @@ QString Host::installMarketplacePlugin(QString id) {
             break;
         }
     }
-    if (!PluginInstaller::validId(id) || entry.isEmpty()) {
+    if (!PluginPackage::validId(id) || entry.isEmpty()) {
         return QStringLiteral("插件市场中没有该插件");
     }
     const auto package = entry["package"].toObject();
@@ -1176,10 +832,8 @@ QString Host::installMarketplacePlugin(QString id) {
     const auto archive = m_pluginStaging->filePath("package.rhineplugin");
     marketplaceInstallFilesTotal = 1;
     marketplaceInstallFile = url.fileName();
-    const bool useMirrors = packageUrl.startsWith(MarketDownloads);
-    const auto urls = useMirrors ? marketMirrors(url, "/releases/download/" + packageUrl.sliced(MarketDownloads.size()))
-                                 : QList<QUrl>{url};
-    downloadPluginPackage(urls, archive, size, package["sha256"].toString().toLatin1(), useMirrors,
+    const auto urls = PluginMarketSource::downloadUrls(packageUrl);
+    downloadPluginPackage(urls, archive, size, package["sha256"].toString().toLatin1(), urls.size() > 1,
                           QDeadlineTimer(MarketDownloadTimeoutMs, Qt::PreciseTimer),
                           [this, archive, expected](QString problem) {
         if (!problem.isEmpty()) {
@@ -1191,49 +845,33 @@ QString Host::installMarketplacePlugin(QString id) {
     return {};
 }
 
-bool Host::pluginSupportsLogin(const QString &id) const {
-    return !ProviderRegistry::instance().loginMethods(id).isEmpty() && pluginEnabled(id);
-}
-
-bool Host::pluginEnabled(QString id) const {
-    if (m_pluginRuntimeProblems.contains(id)) {
-        return false;
-    }
-    for (const auto &value : m_pluginCatalog["accepted"].toArray()) {
-        if (value.toObject()["manifest"].toObject()["id"] == id) {
-            return true;
-        }
-    }
-    return false;
-}
-
-QString Host::setPluginEnabled(QString id, bool enabled) {
+QString PluginInstallSession::setPluginEnabled(QString id, bool enabled) {
     if (m_pluginStaging) {
         return QStringLiteral("请先完成当前插件安装");
     }
-    const auto directory = pluginDirectory(id);
+    const auto directory = catalog.pluginDirectory(id);
     if (directory.isEmpty()) {
         return QStringLiteral("插件目录无效");
     }
-    if (!QDir().mkpath(pluginRoot()) || QFileInfo(pluginRoot()).isSymLink()) {
+    if (!QDir().mkpath(catalog.pluginRoot()) || QFileInfo(catalog.pluginRoot()).isSymLink()) {
         return QStringLiteral("无法创建插件目录");
     }
-    QLockFile lock(pluginRoot() + "/.install.lock");
+    QLockFile lock(catalog.pluginRoot() + "/.install.lock");
     if (!lock.tryLock()) {
         return QStringLiteral("另一个窗口正在修改插件");
     }
-    auto disabled = disabledPlugins();
+    auto disabled = catalog.disabledPlugins();
     if (enabled) {
-        QTemporaryDir scratch(pluginRoot() + "/.probe-XXXXXX");
+        QTemporaryDir scratch(catalog.pluginRoot() + "/.probe-XXXXXX");
         if (!scratch.isValid()) {
             return QStringLiteral("无法创建插件初始化验证目录");
         }
-        auto request = pluginControlRequest("plugins.initialize");
+        auto request = catalog.pluginControlRequest("plugins.initialize");
         request["path"] = directory;
         request["scratchPath"] = scratch.path();
         request["expected"] = QJsonObject{{"id", id}};
         QString error;
-        PluginInstaller::runSynchronously(root, request, error);
+        PluginControl::runSynchronously(root, request, error);
         if (!error.isEmpty()) {
             return error;
         }
@@ -1241,19 +879,19 @@ QString Host::setPluginEnabled(QString id, bool enabled) {
     } else if (!disabled.contains(id)) {
         disabled.append(id);
     }
-    if (!writeDisabledPlugins(disabled)) {
+    if (!catalog.writeDisabledPlugins(disabled)) {
         return QStringLiteral("无法保存插件启用状态");
     }
     lock.unlock();
-    reloadPlugins();
+    emit reloadRequested();
     return {};
 }
 
-QString Host::rollbackPlugin(QString id) {
-    if (!PluginInstaller::validId(id)) {
+QString PluginInstallSession::rollbackPlugin(QString id) {
+    if (!PluginPackage::validId(id)) {
         return QStringLiteral("插件 ID 无效");
     }
-    const auto backup = pluginRoot() + "/.backup-" + id;
+    const auto backup = catalog.pluginRoot() + "/.backup-" + id;
     if (!QFileInfo(backup).isDir() || QFileInfo(backup).isSymLink()) {
         return QStringLiteral("没有可回滚的版本");
     }
@@ -1264,17 +902,17 @@ QString Host::rollbackPlugin(QString id) {
     preparePlugin(backup, "directory", QStringLiteral("本地版本备份"), {{"id", id}});
     return {};
 }
-QString Host::uninstallPlugin(QString id) {
+QString PluginInstallSession::uninstallPlugin(QString id) {
     if (m_pluginStaging) {
         return QStringLiteral("正在安装插件，请稍候");
     }
-    if (!PluginInstaller::validId(id)) {
+    if (!PluginPackage::validId(id)) {
         return QStringLiteral("插件 id 无效");
     }
     if (id == provider) {
         return QStringLiteral("请先切换到其他来源后再卸载插件");
     }
-    const auto directory = pluginRoot();
+    const auto directory = catalog.pluginRoot();
     if (QFileInfo(directory).isSymLink()) {
         return QStringLiteral("插件目录无效");
     }
@@ -1290,22 +928,22 @@ QString Host::uninstallPlugin(QString id) {
         return QStringLiteral("插件卸载失败");
     }
     QDir(directory + "/.backup-" + id).removeRecursively();
-    auto disabled = disabledPlugins();
+    auto disabled = catalog.disabledPlugins();
     disabled.removeAll(id);
-    writeDisabledPlugins(disabled);
+    catalog.writeDisabledPlugins(disabled);
     lock.unlock();
     marketplaceStatus = QStringLiteral("已卸载 ") + id;
-    reloadPlugins();
+    emit reloadRequested();
     return {};
 }
-QString Host::importPluginPackage(const QUrl &url) {
+QString PluginInstallSession::importPluginPackage(const QUrl &url) {
     if (!url.isLocalFile() || !url.fileName().endsWith(".rhineplugin", Qt::CaseInsensitive)) {
         return QStringLiteral("请选择 .rhineplugin 插件包");
     }
     // 外部文件提供者的授权只用于复制。后续校验与确认使用沙盒中的快照。
     QFile source(url.toLocalFile());
     if (!source.open(QIODevice::ReadOnly) || source.isSequential() ||
-        source.size() > PluginInstaller::MaxPackageBytes) {
+        source.size() > PluginPackage::MaxPackageBytes) {
         return QStringLiteral("无法读取插件包，或文件超过大小限制");
     }
     const auto error = beginPluginInstall();
@@ -1318,7 +956,7 @@ QString Host::importPluginPackage(const QUrl &url) {
         finishPluginInstall(QStringLiteral("无法创建插件包快照"));
         return {};
     }
-    const auto problem = copyPluginFile(source, snapshot, PluginInstaller::MaxPackageBytes);
+    const auto problem = copyPluginFile(source, snapshot, PluginPackage::MaxPackageBytes);
     if (!problem.isEmpty() || !snapshot.commit()) {
         finishPluginInstall(problem.isEmpty() ? QStringLiteral("无法保存插件包快照") : problem);
         return {};

@@ -58,6 +58,8 @@ for pattern in (
     "windows-audio-snapshot.ps1",
     "AudioRouteProbe*",
     "RhinePlatformRegression*",
+    "RhineProviderRegression*",
+    "RhinePluginMarketRegression*",
     "RhineDesktopFixture*",
 ):
     assert not list(app.rglob(pattern)), (

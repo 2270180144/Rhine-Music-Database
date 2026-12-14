@@ -261,6 +261,8 @@ npm run preview   # QML 实时预览（需对应 Qt 工具）
 
 `npm test` 覆盖播放状态、账号隔离、输入法交互、窗口行为、依赖锁定及打包资源等核心功能，但**无法替代真实账号、在线音源及跨平台实机测试**。
 
+桌面构建后可单独运行 `ctest --test-dir output/qt-build --output-on-failure --no-tests=error -R "^qt_(provider_|plugin_)"`，检查来源注册与移除、账号隔离、市场解析、安装事务及登录后的初始化交互。完整的本地导入和升级回归见[插件系统](docs/插件系统.md)。
+
 项目使用 Qt RHI 私有接口，升级 Qt 后需重新编译并验证兼容性。
 
 ### 配置 Sentry

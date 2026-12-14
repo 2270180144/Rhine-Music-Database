@@ -110,8 +110,18 @@ FetchContent_MakeAvailable(taglib)
 # AMD FidelityFX（FSR3 组件 + Vulkan 后端，DX12 仅在 Windows 下接入）。 SDK 目标由 RhineMusicDatabase 链接，见文件末尾的
 # FidelityFX::SDK 段。
 include(cmake/FidelityFX.cmake)
+# 仅需 Qt Core 的插件包、市场元数据和事务逻辑。
+set(RHINE_PLUGIN_CORE_SOURCES
+    Qt/src/PluginInstaller.cpp
+    Qt/src/PluginInstaller.h
+    Qt/src/PluginPackage.cpp
+    Qt/src/PluginPackage.h
+    Qt/src/PluginMarketRelease.h
+    Qt/src/PluginMarketSource.cpp
+    Qt/src/PluginMarketSource.h)
 # 桌面播放服务与 iOS 进程内播放共用。此层不依赖 HUD、Qt Quick 或渲染资源。
 set(RHINE_PLAYBACK_SOURCES
+    ${RHINE_PLUGIN_CORE_SOURCES}
     Qt/src/AppIdentity.cpp
     Qt/src/AppIdentity.h
     Qt/src/PlaybackCapabilities.h
@@ -139,9 +149,15 @@ set(RHINE_PLAYBACK_SOURCES
     Qt/src/MusicApi.h
     Qt/src/ProviderRegistry.cpp
     Qt/src/ProviderRegistry.h
+    Qt/src/AccountService.cpp
+    Qt/src/AccountService.h
+    Qt/src/MusicProviders.cpp
+    Qt/src/MusicProviders.h
+    Qt/src/PluginService.cpp
+    Qt/src/PluginService.h
     Qt/src/HostPlugins.cpp
-    Qt/src/PluginInstaller.cpp
-    Qt/src/PluginInstaller.h
+    Qt/src/PluginControl.cpp
+    Qt/src/PluginControl.h
     Qt/src/LyricsController.cpp
     Qt/src/LyricsController.h
     Qt/src/MusicPlayer.cpp
@@ -863,6 +879,24 @@ if(RHINE_MOBILE_PLATFORM)
     return()
 endif()
 enable_testing()
+qt_add_executable(RhineProviderRegression Qt/tests/ProviderChecks.cpp
+                  Qt/src/ProviderRegistry.cpp Qt/src/AccountService.cpp)
+target_include_directories(RhineProviderRegression PRIVATE Qt/src)
+target_link_libraries(RhineProviderRegression PRIVATE Qt6::Core)
+if(MSVC)
+    target_compile_options(RhineProviderRegression PRIVATE /utf-8)
+endif()
+add_test(NAME qt_provider_regression COMMAND RhineProviderRegression)
+
+# 独立链接保证市场解析和安装事务不依赖 Host、网络或 Node。
+qt_add_executable(RhinePluginMarketRegression Qt/tests/PluginMarketChecks.cpp ${RHINE_PLUGIN_CORE_SOURCES})
+target_include_directories(RhinePluginMarketRegression PRIVATE Qt/src)
+target_link_libraries(RhinePluginMarketRegression PRIVATE Qt6::Core)
+if(MSVC)
+    target_compile_options(RhinePluginMarketRegression PRIVATE /utf-8)
+endif()
+add_test(NAME qt_plugin_market_regression COMMAND RhinePluginMarketRegression)
+
 qt_add_executable(
     RhinePlatformRegression
     Qt/tests/PlatformRegression.cpp

@@ -1,6 +1,39 @@
 # 构建、模块与发行渠道
 
-## 目标与所有权
+## Host 组合目标
+
+```mermaid
+flowchart TB
+    HOST["Host<br/>业务协调与组合"]
+    HOST --> PROVIDER["音乐服务接口"]
+    HOST --> PLAYBACK["播放服务"]
+    HOST --> STORAGE["存储服务"]
+    HOST --> ACCOUNT["账号服务"]
+    HOST --> PLATFORM["平台服务"]
+    PROVIDER --> LOCAL["本地音乐"]
+    PROVIDER --> BUILTIN["内置音乐来源"]
+    PROVIDER -.可选.-> PLUGIN["第三方插件"]
+    PROVIDER -.未来.-> MUSIC["MusicKit 等原生来源"]
+    PLUGIN --> RUNTIME["Node Runtime"]
+    PLUGIN --> INSTALL["插件安装器"]
+    INSTALL --> MARKET["插件市场"]
+    style HOST fill:#2471a3,color:#fff
+    style PROVIDER fill:#2471a3,color:#fff
+    style PLUGIN fill:#208754,color:#fff
+    style RUNTIME fill:#208754,color:#fff
+    style INSTALL fill:#208754,color:#fff
+    style MARKET fill:#208754,color:#fff
+    style MUSIC fill:#777,color:#fff
+```
+
+### 当前实现与差距
+
+- 重构前，Host 直接持有进程、回包缓冲、插件目录、市场下载进度和安装暂存目录，还负责凭据规则。现在每个 Host 持有一个 [MusicProviders](../Qt/src/MusicProviders.h)，保留请求合并、缓存、账号代数和现有 UI / IPC 入口。排队时仅传递请求标识，启动后重新获取凭据。关闭时先断开进程回调，再结束运行时。
+- MusicProviders 用 ProviderRegistry 组合 local、siren 及验证通过的来源，持有 [ThirdPartyPlugins](../Qt/src/PluginService.h)。插件对象持有目录、BridgeProcess 和安装会话。安装会话借用 Host 的网络和图像缓存，先于它们析构。安装完成通过信号请求 Host 协调重载。
+- [AccountService](../Qt/src/AccountService.h) 处理凭据迁移、认证、分来源读写和退出。Host 保留会话和平台持久化。播放、存储和平台沿用 PlaybackConnection / AudioPlayer、AppStorage / CacheManager 和 Platform 系列接口。
+- 虚线是发行目标。可以没有已安装的插件，但当前应用仍编译插件支持。内置 Siren 与本地歌词解析、注音仍通过同一个 [Worker](../MusicBridge/worker.cjs) 执行。本地文件索引仍由本地资料库负责。尚不能关闭整个插件系统或 Node。MusicKit 未注册。
+
+## 实际构建目标与所有权
 
 根 [CMakeLists.txt](../CMakeLists.txt) 显式列出三组源码。下图实线表示编译链接依赖，虚线表示运行时通信或可选组合。箭头指向被依赖方。
 
@@ -18,14 +51,24 @@ flowchart TD
     Playback --> Platform["平台实现、AppIdentity、AppStorage"]
     Playback -. 可选 .-> Telemetry["Sentry Native 或 Cocoa"]
     Audio --> Backend["Qt 输出 / RhineApplePlayback / RhineWindowsTransition"]
-    Business --> Providers["ProviderRegistry / HostPlugins / PluginInstaller"]
-    Business -. BridgeProcess .-> Worker["桌面 Node 或 iOS NodeMobile · Worker / 插件 SDK"]
-    Providers -. 候选验证 .-> Worker
+    Business --> Account["AccountService"]
+    Business --> Music["MusicProviders"]
+    Music --> Registry["ProviderRegistry · local / siren / 验证通过的来源"]
+    Account --> Registry
+    Music --> Plugins["ThirdPartyPlugins · PluginCatalog / BridgeProcess"]
+    Plugins --> Providers["PluginInstallSession"]
+    Providers --> Source["PluginMarketSource / PluginMarketRelease"]
+    Providers --> Installer["PluginInstaller · 提交与恢复"]
+    Source --> Package["PluginPackage · 包约束"]
+    Installer --> Package
+    Providers --> Control["PluginControl · 独立校验通道"]
+    Plugins -. BridgeProcess .-> Worker["桌面 Node 或 iOS NodeMobile · Worker / 插件 SDK"]
+    Control -. 发现、校验、初始化 .-> Validator["桌面 plugin-control-cli 或 iOS 控制 Worker"]
 ```
 
 - **界面与渲染**。Engine 驱动状态和帧，NativeHud 生成绘制命令与命中区，RhiScene 消费场景数据。Qt Quick、呈现窗口、FSR 和 FG 实现留在应用目标。播放服务不链接 RhineCore、QML 或渲染资源。详见[渲染架构](RENDER-ARCHITECTURE.md)。
 - **播放与存储**。桌面在线模式下，GUI 通过 PlaybackConnection 向服务发送命令并持有快照，服务持有权威队列、播放设备及播放缓存。GUI 仍有 Host、本地资料库和 UI 会话。GUI 断开通常触发服务关闭，Linux 界面重启有独立路径。离线自测和 iOS 在进程内组合。RHINE_SYSTEM_CORE 指向承载播放源码的实际目标。[音频链路](audio/service-chain.md)和[缓存](缓存系统.md)分别说明解码和单写入边界。
-- **提供者与安装**。MusicApi 经 Host 到 Worker，Qt 的 ProviderRegistry 投影插件描述。HostPlugins 处理市场与确认，PluginInstaller 负责持久化事务。桌面 BridgeProcess 使用 QProcess，iOS 在进程内托管 NodeMobile。预装清单、插件执行、安装与市场是不同能力。详见[插件系统](插件系统.md)。
+- **提供者与安装**。MusicApi 经 Host 到 Worker，Qt 的 ProviderRegistry 投影插件描述。PluginInstallSession 持有市场请求、下载进度和安装确认状态。PluginMarketSource 按刷新时固定的来源解析索引和发布附件。PluginControl 调用独立的插件控制程序。PluginInstaller 只负责安装提交和恢复，持锁复验由调用方传入。桌面 BridgeProcess 使用 QProcess，iOS 在进程内托管 NodeMobile。预装清单、插件执行、安装与市场是不同能力。详见[插件系统](插件系统.md)。
 - **身份、更新与诊断**。AppIdentity 提供版本和提交标题，生成头只在实现中使用。更新器随 NativeHud 构造和销毁，使用自己的网络管理器。正式版在线启动 8 秒后才按偏好检查。播放服务只保留共享偏好键。Sentry 按进程初始化，失败原因由播放器分类，MusicPlayerTelemetry.cpp 负责转换和上报。Crashpad 本地诊断独立于 Sentry。
 - **品牌和资源**。应用 ID、BuildIdentity、图标和平台 plist 由 CMake 和模板提供。QML 在 [Qt/CMakeLists.txt](../Qt/CMakeLists.txt) 注册，桌面资源由 [package-resources.cjs](../scripts/package-resources.cjs) 按白名单复制，iOS 由 [IOS.cmake](../Qt/IOS.cmake) 收取暂存目录。许可证随各自依赖交付。
 
@@ -52,11 +95,12 @@ flowchart TD
 1. 先确定所有者。公共模型和业务不得反向依赖 HUD。新增源码进入对应清单，平台或可选实现用 `target_sources` 加到实际目标。跨目标影响类布局的定义必须传播到所有使用方。
 2. 每个可选模块使用同一条件控制依赖获取、源文件及 MOC、链接、入口和回归目标。涉及 QML 时在 `qt_add_qml_module` 前筛选文件，同时检查 import 扫描、资源和创建路径。涉及权限时同步选择 plist 片段、文件类型与平台注册。外置程序须同步处理暂存、签名、许可证及增量包残留。
 3. 使用独立目录对照默认与关闭构建，审查编译图、二进制、界面、资源和依赖。桌面执行 `qt_distribution_settings_regression` 和 [成品检查](../scripts/check-distribution.cjs)，再运行离线自测。iOS 打包通过 `scripts/audit-ios.py --distribution` 对照清单检查主程序、嵌入框架、许可证及隐私清单。标记扫描不能替代实际链接或设备验收。直接复用旧构建目录时，历史对象和测试可执行文件可能仍在构建目录内，禁止整目录分发。
-4. 桌面 PR 在 macOS 复用默认构建目录关闭更新与 Sentry，部署前用 `--expect trimmed` 检查原始包并验证设置。恢复默认构建后，三端用 `--expect default` 检查交付包。两次预期独立于生成清单。设置测试应验证可操作性、状态变化、持久化和禁用路径。只在明确的视觉契约下检查相对布局或选中反馈，避免绑定具体像素、颜色和字体。后端设置用独立进程验证 FFmpeg 和回退配置，不代表真实音频设备验证。
+4. 桌面 PR 在 macOS 复用默认构建目录关闭更新与 Sentry，部署前用 `--expect trimmed` 检查原始包并验证设置、来源、市场、插件初始化和离线业务。恢复默认构建后，三端用 `--expect default` 检查交付包。两次预期独立于生成清单。设置测试应验证可操作性、状态变化、持久化和禁用路径。只在明确的视觉契约下检查相对布局或选中反馈，避免绑定具体像素、颜色和字体。后端设置用独立进程验证 FFmpeg 和回退配置，不代表真实音频设备验证。
 5. 新增渠道应增加独立构建与成品验收，确认禁用项不会回退到桌面默认实现。
+6. 桌面 `qt_provider_regression` 只链接 Qt Core，验证无插件来源、保留 ID、变体退出和卸载后路由及凭据规则清除。`RHINE_PLUGIN_CORE_SOURCES` 在应用中仍归共享播放源码。桌面 `qt_plugin_market_regression` 仅链接 Qt Core，独立验证包规则、市场来源和磁盘事务。不要给它补链业务宿主或 Node。完整流程由 `qt_offline` 和 `qt_plugin_initialization_regression` 覆盖，详见[插件系统](插件系统.md)。
 
 ## 后续阶段
 
-1. **提供者与安装边界**。先拆 Host 的提供者投影、市场请求和安装事务。保留现有安装锁、回滚和账号隔离，验证没有安装器时文件打开、设置、命令和 Worker 控制通道全部不可达。随后才能成组选择 Node、NodeMobile、预装插件、plist 类型声明及权限。目前这些模块仍为必需。
+1. **提供者与安装边界**。先分离 Worker 的内置路由与插件装载，给本地歌词和 Siren 建立独立执行路径。保留现有安装锁、回滚和账号隔离，验证没有安装器时文件打开、设置、命令和 Worker 控制通道全部不可达。随后才能成组选择 Node、NodeMobile、预装插件、plist 类型声明及权限。目前这些模块仍为必需。
 2. **播放能力协商**。桌面先从服务发布带版本的能力快照，覆盖重连、旧服务和切曲。iOS 复用同一值类型。WindowsTransitionPlayer 持有或借用 AudioPlayer，AudioPlayer 又驱动过渡，存在双向实现依赖。拆分前需验证生命周期、回压、设备切换、缓存 pin 和无缝交接。未来仅提供播放控制的后端应显式拒绝需要原始音频的操作。
 3. **呈现与品牌**。将资源集合、图标和权限模板按真实发行差异组合。继续隔离 Engine、场景快照和呈现时，先建立同机帧时间、内存、图像差异和真实 GPU 基线。保留单一渲染实现，避免只为目录分层复制资源或增加帧内调用。

@@ -424,9 +424,9 @@ jobs:
         if: runner.os == 'macOS' && github.event_name == 'pull_request'
         run: |
           cmake -S . -B output/qt-build -DRHINE_ENABLE_UPDATER=OFF -DRHINE_ENABLE_SENTRY=OFF
-          cmake --build output/qt-build --target RhineMusicDatabase RhineNativeHudRegression
+          cmake --build output/qt-build --target RhineMusicDatabase RhineNativeHudRegression RhineProviderRegression RhinePluginMarketRegression
           node scripts/check-distribution.cjs --expect trimmed output/qt-build output/qt-build/RhineMusicDatabase.app
-          ctest --test-dir output/qt-build --no-tests=error --output-on-failure -R '^qt_distribution_settings_regression$'
+          ctest --test-dir output/qt-build --no-tests=error --output-on-failure -R '^qt_(distribution_settings_regression|provider_regression|plugin_market_regression|plugin_initialization_regression|offline)$'
       - name: Restore core-only artifact
         env:
           QT_ROOT: ${{ env.QT_ROOT_DIR }}
