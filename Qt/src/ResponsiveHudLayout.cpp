@@ -750,9 +750,9 @@ QJsonObject ResponsiveHudLayout::state(QJsonObject s) const {
     s["inputWidth"] = input["width"];
     s["inputHeight"] = input["height"];
     const auto clip = m_fields.value("compactScrollRect").toObject();
-    const QJsonObject window = clip.isEmpty()
-                                   ? QJsonObject{{"x", 0.}, {"y", 0.}, {"width", 393. * m_unit}, {"height", 1080. * m_unit}}
-                                   : clip;
+    const QJsonObject window =
+        clip.isEmpty() ? QJsonObject{{"x", 0.}, {"y", 0.}, {"width", 393. * m_unit}, {"height", 1080.}}
+                       : clip;
     s["inputClip"] = window;
     const QRectF windowRect(window["x"].toDouble(), window["y"].toDouble(), window["width"].toDouble(),
                             window["height"].toDouble());
