@@ -583,6 +583,7 @@ QJsonObject NativeHud::sourceState() const {
         {"playbackActive", playbackActive},
         {"commentsMode", commentsMode},
         {"commentsAvailable", m_music->commentsAvailable()},
+        {"discoverAvailable", m_music->isLocal() || !m_music->isSiren()},
         {"archiveName", m_music->libraryName()},
         {"archiveOverviewActive", m_archiveOverviewSelection.has_value()},
         {"archiveColumnsActive", m_music->archiveViewing()},

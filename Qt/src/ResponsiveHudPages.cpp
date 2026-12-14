@@ -635,19 +635,14 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         auto divider = c.ink;
         divider[3] = .25;
         c.fill({20, utilityTop - 10, 353, .6}, divider);
-        constexpr double columnWidth = 353. / 5.;
-        const auto utility = [&](int index, const QString &title, const QString &accessibilityLabel,
-                                 const QString &route, bool available, const QJsonArray &color) {
-            const double x = 20. + index * columnWidth;
-            const double centerX = x + columnWidth / 2.;
-            c.centered(title, centerX, utilityTop + 22., 14., "demibold", color);
-            if (available) {
-                c.hit({x, utilityTop, columnWidth, 44}, route, accessibilityLabel);
-            }
+        struct UtilityAction {
+            QString title;
+            QString label;
+            QString route;
+            bool available;
+            QJsonArray color;
         };
         const bool commentsAvailable = s["commentsAvailable"].toBool();
-        utility(0, "歌词", "歌词", "player:lyrics", current, lyricProgress > .01 ? c.amber : utilityInk);
-        utility(1, "评论", "评论", "music:comments", commentsAvailable, utilityInk);
         QString modeTitle = "顺序";
         QString modeLabel = "顺序播放";
         if (m_player.mode == "shuffle") {
@@ -660,9 +655,24 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
             modeTitle = "单曲";
             modeLabel = "单曲循环";
         }
-        utility(2, modeTitle, modeLabel, "player:mode", true, m_player.mode == "off" ? utilityInk : c.amber);
-        utility(3, "队列", "播放队列", "player:open", true, utilityInk);
-        utility(4, "更多", "更多操作", "mobile:song-options", true, utilityInk);
+        QVector<UtilityAction> utilities;
+        utilities.append({"歌词", "歌词", "player:lyrics", current, lyricProgress > .01 ? c.amber : utilityInk});
+        if (commentsAvailable) {
+            utilities.append({"评论", "评论", "music:comments", true, utilityInk});
+        }
+        utilities.append({modeTitle, modeLabel, "player:mode", true, m_player.mode == "off" ? utilityInk : c.amber});
+        utilities.append({"队列", "播放队列", "player:open", true, utilityInk});
+        utilities.append({"更多", "更多操作", "mobile:song-options", true, utilityInk});
+        const double columnWidth = 353. / double(utilities.size());
+        for (int index = 0; index < utilities.size(); ++index) {
+            const auto &item = utilities.at(index);
+            const double x = 20. + index * columnWidth;
+            const double centerX = x + columnWidth / 2.;
+            c.centered(item.title, centerX, utilityTop + 22., 14., "demibold", item.color);
+            if (item.available) {
+                c.hit({x, utilityTop, columnWidth, 44}, item.route, item.label);
+            }
+        }
         c.restore();
     }
     return resultBottom;
