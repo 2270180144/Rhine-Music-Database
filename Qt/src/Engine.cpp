@@ -1896,7 +1896,6 @@ void Engine::syncArchiveScene() {
         m_archiveDirty = false;
         return;
     }
-    const bool contentRevisionChanged = m_archiveContentRevision != contentRevision;
     m_archiveContentRevision = contentRevision;
     m_archivePlayingKey = playingKey;
     static const bool traceArchive = qEnvironmentVariableIntValue("RHINE_ARCHIVE_LOAD_TRACE") == 1;
@@ -1918,7 +1917,7 @@ void Engine::syncArchiveScene() {
                                    {"total", column.total},
                                    {"songs", column.songs}});
     }
-    scene.setArchiveColumns(std::move(columns), position, track, contentRevisionChanged);
+    scene.setArchiveColumns(std::move(columns), position, track);
     if (traceArchive) {
         qInfo("archive_playlist_probe event=scene epoch=%lld request=0 songs=%lld current=1 elapsed_us=%lld",
               QDateTime::currentMSecsSinceEpoch(), static_cast<long long>(music.libraryItems().size()),

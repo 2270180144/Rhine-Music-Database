@@ -12862,8 +12862,8 @@ int main(int argc, char **argv) {
         return checkPersonalLikedCollection(root, glyphs, content) ? 0 : 1;
     }
     if (application.arguments().contains("--archive-scene-rebuild-policy")) {
-        return !archiveSceneNeedsRebuild(true, true, false) && archiveSceneNeedsRebuild(false, true, false) &&
-                       archiveSceneNeedsRebuild(true, false, false) && archiveSceneNeedsRebuild(true, true, true)
+        return !archiveSceneNeedsRebuild(true, true) && archiveSceneNeedsRebuild(false, true) &&
+                       archiveSceneNeedsRebuild(true, false)
                    ? 0
                    : 1;
     }
