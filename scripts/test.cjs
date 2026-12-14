@@ -38,7 +38,6 @@ function run(command, args, env = {}) {
         process.exit(result.status || 1);
     }
 }
-// 仓库边界检查已停用，需要时手动运行 node scripts/check-repository.cjs。
 run(python, ['scripts/check-qt-project.py']);
 run(process.execPath, ['scripts/check-music-upstream.cjs']);
 run(process.execPath, ['--test', 'scripts/test-distribution.cjs']);
