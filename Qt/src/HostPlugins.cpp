@@ -144,6 +144,7 @@ QJsonArray PluginInstallSession::pluginManagerState() const {
             {"marketVersion", marketVersion},
             {"updateAvailable", m_marketComparisons[id].toInt() > 0},
             {"publisher", value["publisher"].toString()},
+            {"official", catalog.isOfficial(value)},
             {"license", value["license"].toString()},
             {"enabled", catalog.pluginEnabled(id)},
             {"compatibilityProblem", catalog.pluginProblem(id)},
@@ -160,6 +161,7 @@ QJsonObject PluginInstallSession::pluginDetail(QString id) const {
             result["enabled"] = catalog.pluginEnabled(id);
             result["compatibilityProblem"] = catalog.pluginProblem(id);
             result["installed"] = true;
+            result["official"] = catalog.isOfficial(value);
             result["canLogin"] = catalog.pluginSupportsLogin(id);
             result["userInstalled"] = QDir(AppStorage::dataDirectory() + "/plugins/" + id).exists();
             for (const auto &entry : marketplacePlugins) {
@@ -196,9 +198,13 @@ QString PluginInstallSession::marketplaceUrl() const {
 QJsonObject PluginInstallSession::pluginMarketplaceState() const {
     QHash<QString, QString> installedVersions;
     QHash<QString, QString> installedNames;
+    QSet<QString> officialIds;
     for (const auto &manifest : catalog.installedPluginManifests()) {
         const auto value = manifest.toObject();
         installedVersions.insert(value["id"].toString(), value["version"].toString());
+        if (catalog.isOfficial(value)) {
+            officialIds.insert(value["id"].toString());
+        }
         installedNames.insert(value["id"].toString(), value["display"].toObject()["name"].toString());
     }
     QJsonArray plugins;
@@ -209,13 +215,14 @@ QJsonObject PluginInstallSession::pluginMarketplaceState() const {
         const auto installedVersion = installedVersions.value(id);
         const auto updateAvailable = m_marketComparisons[id].toInt() > 0;
         const auto marketName = value["name"].toString();
-        auto displayName = installedNames.value(id);
+        auto displayName = value["official"].toBool() ? marketName : installedNames.value(id);
         if (displayName.isEmpty()) {
             displayName = marketName.isEmpty() ? id : marketName;
         }
         value["name"] = displayName;
         value["installedVersion"] = installedVersion;
-        value["canLogin"] = catalog.pluginSupportsLogin(id);
+        value["canLogin"] =
+            catalog.pluginSupportsLogin(id) && value["official"].toBool() == officialIds.contains(id);
         value["updateAvailable"] = updateAvailable;
         if (updateAvailable) {
             ++updatesAvailable;
@@ -668,7 +675,7 @@ void PluginInstallSession::preparePlugin(QString source, QString kind, QString o
     request["path"] = source;
     request["stagedPath"] = m_pluginStaging->filePath("candidate");
     request["expected"] = expected;
-    PluginControl::run(this, root, request, [this, origin](QJsonObject result, QString error) {
+    PluginControl::run(this, root, request, [this, origin, expected](QJsonObject result, QString error) {
         const auto manifest = result["manifest"].toObject();
         const auto id = manifest["id"].toString();
         if (!error.isEmpty() || !PluginPackage::validId(id)) {
@@ -695,14 +702,16 @@ void PluginInstallSession::preparePlugin(QString source, QString kind, QString o
                 action = QStringLiteral("降级");
             }
         }
-        m_preparedPlugin = QJsonObject{{"manifest", manifest},
-                                       {"origin", origin},
-                                       {"action", action},
-                                       {"installedVersion", installed},
-                                       {"format", result["format"]},
-                                       {"compatibility", result["compatibility"]},
-                                       {"clientVersion", PluginControl::clientVersion()},
-                                       {"willEnable", !catalog.disabledPlugins().contains(id)}};
+        m_preparedPlugin =
+            QJsonObject{{"manifest", manifest},
+                        {"origin", origin},
+                        {"official", expected["official"].toBool()},
+                        {"action", action},
+                        {"installedVersion", installed},
+                        {"format", result["format"]},
+                        {"compatibility", result["compatibility"]},
+                        {"clientVersion", PluginControl::clientVersion()},
+                        {"willEnable", !catalog.disabledPlugins().contains(id)}};
         const auto icon = manifest["display"].toObject()["icon"].toString();
         auto imageFormat = QFileInfo(icon).suffix().toLower().toLatin1();
         if (imageFormat == "jpg") {
@@ -770,23 +779,26 @@ void PluginInstallSession::confirmPluginInstall() {
     check["requireDeclarations"] = approval["format"] == "zip";
     const auto complete = [this, approvedManifest, approval, id, path, check](QJsonObject, QString error) {
         if (error.isEmpty()) {
-            error = PluginInstaller::commit(catalog.pluginRoot(), id, path, [&] {
-                const auto current = pluginDetail(id);
-                const auto version =
-                    current["installed"].toBool() ? current["version"].toString() : QString();
-                if (version != approval["installedVersion"].toString()) {
-                    return QStringLiteral("已安装的插件版本发生变化，请重新打开安装包");
-                }
-                if ((!catalog.disabledPlugins().contains(id)) != approval["willEnable"].toBool()) {
-                    return QStringLiteral("插件启用状态发生变化，请重新打开安装包");
-                }
-                QString checkError;
-                const auto verified = PluginControl::runSynchronously(root, check, checkError);
-                if (checkError.isEmpty() && verified["manifest"].toObject() != approvedManifest) {
-                    return QStringLiteral("暂存的插件已改变，请重新导入");
-                }
-                return checkError;
-            });
+            error = PluginInstaller::commit(
+                catalog.pluginRoot(), id, path,
+                [&] {
+                    const auto current = pluginDetail(id);
+                    const auto version =
+                        current["installed"].toBool() ? current["version"].toString() : QString();
+                    if (version != approval["installedVersion"].toString()) {
+                        return QStringLiteral("已安装的插件版本发生变化，请重新打开安装包");
+                    }
+                    if ((!catalog.disabledPlugins().contains(id)) != approval["willEnable"].toBool()) {
+                        return QStringLiteral("插件启用状态发生变化，请重新打开安装包");
+                    }
+                    QString checkError;
+                    const auto verified = PluginControl::runSynchronously(root, check, checkError);
+                    if (checkError.isEmpty() && verified["manifest"].toObject() != approvedManifest) {
+                        return QStringLiteral("暂存的插件已改变，请重新导入");
+                    }
+                    return checkError;
+                },
+                approval["official"].toBool());
         }
         if (error.isEmpty()) {
             const auto name = approvedManifest["display"].toObject()["name"].toString(id);
@@ -827,8 +839,11 @@ QString PluginInstallSession::installMarketplacePlugin(QString id) {
     if (!error.isEmpty()) {
         return error;
     }
-    const QJsonObject expected{{"id", id}, {"version", entry["version"]},
-                               {"size", size}, {"sha256", package["sha256"]}};
+    const QJsonObject expected{{"id", id},
+                               {"version", entry["version"]},
+                               {"official", entry["official"].toBool()},
+                               {"size", size},
+                               {"sha256", package["sha256"]}};
     const auto archive = m_pluginStaging->filePath("package.rhineplugin");
     marketplaceInstallFilesTotal = 1;
     marketplaceInstallFile = url.fileName();

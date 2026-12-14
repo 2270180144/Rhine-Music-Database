@@ -1,3 +1,4 @@
+#include "PluginPackage.h"
 #include "ResponsiveHudLayout.h"
 #include "GlassPlayerBar.h"
 #include "MusicData.h"
@@ -1280,7 +1281,7 @@ double ResponsiveHudLayout::pluginsPage(ResponsiveHudCanvas &c, const QJsonObjec
         if (busy) {
             c.fill({20, y, 353, 78}, c.raised);
         }
-        c.text(value["name"].toString(id), 20, y + 10, 14, 225, "demibold");
+        c.text(PluginPackage::badge(value) + value["name"].toString(id), 20, y + 10, 14, 225, "demibold");
         auto meta = id;
         if (!version.isEmpty()) {
             meta += " / 市场版本 " + version;
@@ -1319,7 +1320,7 @@ double ResponsiveHudLayout::pluginsPage(ResponsiveHudCanvas &c, const QJsonObjec
         const auto id = entry["id"].toString();
         const bool enabled = entry["enabled"].toBool();
         const bool userInstalled = entry["userInstalled"].toBool();
-        c.text(entry["name"].toString(id), 20, y + 10, 14, 250, "demibold");
+        c.text(PluginPackage::badge(entry) + entry["name"].toString(id), 20, y + 10, 14, 250, "demibold");
         const auto state = enabled                                              ? QStringLiteral("已启用")
                            : entry["compatibilityProblem"].toString().isEmpty() ? QStringLiteral("已禁用")
                                                                                 : QStringLiteral("暂停加载");
@@ -1359,16 +1360,23 @@ double ResponsiveHudLayout::pluginInstallPage(ResponsiveHudCanvas &c, const QJso
     } else {
         c.roundedImage(preview["icon"].toString(), artwork, 8);
     }
-    c.text(name, 88, y + 6, 20, 285, "demibold");
+    c.text(PluginPackage::badge(preview) + name, 88, y + 6, 20, 285, "demibold");
     c.text(id, 88, y + 36, 10, 285, "regular", c.muted);
     y += 77;
     for (const auto &line : s["pluginInstallLines"].toArray()) {
         y = c.paragraph(line.toString(), 20, y, 13, 353, c.ink, "regular", 4) + 13;
     }
-    const auto label =
-        preview["willEnable"].toBool() ? QStringLiteral("确认安装并启用") : QStringLiteral("确认安装");
-    c.button({20, y + 6, 172, 44}, label, "plugin:confirm-install", true);
-    c.button({201, y + 6, 172, 44}, "取消", "close-modal");
+    const bool official = preview["official"].toBool();
+    const auto label = !official                          ? QStringLiteral("我了解风险，继续安装")
+                       : preview["willEnable"].toBool() ? QStringLiteral("确认安装并启用")
+                                                        : QStringLiteral("确认安装");
+    if (official) {
+        c.button({20, y + 6, 172, 44}, label, "plugin:confirm-install", true);
+        c.button({201, y + 6, 172, 44}, "取消", "close-modal");
+    } else {
+        c.button({20, y + 6, 208, 44}, label, "plugin:confirm-install", true);
+        c.button({237, y + 6, 136, 44}, "取消", "close-modal");
+    }
     return y + m_scroll + 70;
 }
 
@@ -1387,7 +1395,7 @@ double ResponsiveHudLayout::pluginDetailPage(ResponsiveHudCanvas &c, const QJson
     const bool enabled = detail["enabled"].toBool();
     const bool userInstalled = detail["userInstalled"].toBool();
     const auto name = detail["display"].toObject()["name"].toString(detail["name"].toString(id));
-    y = c.paragraph(name, 20, y, 22, 353, {}, "demibold", 2, 1.2) + 8;
+    y = c.paragraph(PluginPackage::badge(detail) + name, 20, y, 22, 353, {}, "demibold", 2, 1.2) + 8;
     c.text(id + " / " + detail["version"].toString(), 20, y, 10, 353, "regular", muted);
     y += 24;
     c.fill({20, y, 353, 1}, c.ink);

@@ -23,15 +23,28 @@ QJsonObject PluginCatalog::pluginControlRequest(const QString &control) const {
 
 QJsonArray PluginCatalog::refreshPluginCatalog(bool reloadService) {
     m_pluginCatalog = {};
+    m_officialPlugins.clear();
     m_pluginRuntimeProblems = {};
     QString error;
+    const auto installed = installedPluginManifests();
+    for (const auto &value : installed) {
+        const auto id = value.toObject()["id"].toString();
+        if (!PluginPackage::validId(id)) {
+            continue;
+        }
+        const auto receiptPath = pluginRoot() + "/.official-" + id;
+        const QFileInfo info(receiptPath);
+        if (!info.isSymLink() && info.isFile()) {
+            m_officialPlugins.insert(id);
+        }
+    }
     if (remote) {
         const auto method =
             reloadService ? QStringLiteral("host.reloadPlugins") : QStringLiteral("host.pluginCatalog");
         m_pluginCatalog = remote->call(method, {}, 10000);
         m_pluginRuntimeProblems = m_pluginCatalog.take("runtimeProblems").toObject();
         error = remote->error();
-    } else if (!installedPluginManifests().isEmpty()) {
+    } else if (!installed.isEmpty()) {
         m_pluginCatalog =
             PluginControl::runSynchronously(root, pluginControlRequest("plugins.discover"), error);
     }
