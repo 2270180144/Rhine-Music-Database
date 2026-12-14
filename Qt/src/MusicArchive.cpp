@@ -625,10 +625,13 @@ void MusicLibrary::refreshArchive() {
         }
     }
     if (!m_archiveEntries.contains(m_archiveKey)) {
-        if (!m_archiveKey.isEmpty() && directory && directory->parent == nullptr) {
+        const bool removedWhileOpen = !m_archiveKey.isEmpty() && directory && directory->parent == nullptr;
+        if (removedWhileOpen) {
             directory.reset();
             directoryLoading = directoryInfo = false;
             ++m_directoryGeneration;
+            // 插件删掉了正在看的顶层歌单：不保留无源的空目录，退回总览并说明原因。
+            status = QStringLiteral("歌单已被插件移除，已返回总览");
         }
         m_archiveKey.clear();
         if (!m_archiveOrder.isEmpty() && !directory && frame["mode"] != "detail") {
@@ -967,6 +970,8 @@ void MusicLibrary::loadArchiveColumn(const QString &key, bool refresh) {
     }
     const auto account = m_accountGeneration;
     const auto alive = valid(account, &m_accountGeneration);
+    const auto source = m_sourceGeneration;
+    const MusicApi::Valid live = [alive, source, this] { return alive() && source == m_sourceGeneration; };
     if (item["localCollection"].toBool() && collections) {
         const auto ids = QJsonArray::fromStringList(collections->tracks(item["id"].toString()));
         const auto page = MusicData::slice(ids, 0, 100);
@@ -982,7 +987,7 @@ void MusicLibrary::loadArchiveColumn(const QString &key, bool refresh) {
                 }
                 finishArchiveLoad(key, request, std::move(reply));
             },
-            alive);
+            live);
         return;
     }
     if (traceArchiveLoad() && isOnlineArchivePlaylist(item)) {
@@ -999,7 +1004,7 @@ void MusicLibrary::loadArchiveColumn(const QString &key, bool refresh) {
     api.call(
         "detail", {requestItem},
         [this, key, request](MusicReply reply) { finishArchiveLoad(key, request, std::move(reply)); },
-        alive, refresh, indexRefresh ? MusicApi::Cache::SearchIndex : MusicApi::Cache::Default);
+        live, refresh, indexRefresh ? MusicApi::Cache::SearchIndex : MusicApi::Cache::Default);
 }
 
 void MusicLibrary::finishArchiveLoad(const QString &key, quint64 request, MusicReply reply) {
@@ -1195,7 +1200,9 @@ void MusicLibrary::loadRestoredArchiveDetails() {
                 changed();
             }
         },
-        valid(m_accountGeneration, &m_accountGeneration));
+        [account = valid(m_accountGeneration, &m_accountGeneration), source = m_sourceGeneration, this] {
+            return account() && source == m_sourceGeneration;
+        });
 }
 
 /** 已确认的编辑只作废目标歌单的旧请求和未更新的快照。 */

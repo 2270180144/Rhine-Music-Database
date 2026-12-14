@@ -1310,6 +1310,34 @@ add_test(NAME qt_album_scroll_rail_regression COMMAND RhineNativeHudRegression
                                                        "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
                                                        --album-scroll-rail)
 set_tests_properties(qt_album_scroll_rail_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_archive_scene_rebuild_policy_regression COMMAND RhineNativeHudRegression
+                                                         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                         --archive-scene-rebuild-policy)
+set_tests_properties(qt_archive_scene_rebuild_policy_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_account_cache_scope_regression COMMAND RhineNativeHudRegression
+                                                    "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                    --account-cache-scope)
+set_tests_properties(qt_account_cache_scope_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_plugin_reload_expired_account_regression COMMAND RhineNativeHudRegression
+                                                             "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                             --plugin-reload-expired-account)
+set_tests_properties(qt_plugin_reload_expired_account_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_plugin_reload_inflight_archive_regression COMMAND RhineNativeHudRegression
+                                                              "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                              --plugin-reload-inflight-archive)
+set_tests_properties(qt_plugin_reload_inflight_archive_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_archive_removed_while_open_regression COMMAND RhineNativeHudRegression
+                                                          "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                          --archive-removed-while-open)
+set_tests_properties(qt_archive_removed_while_open_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_plugin_reload_account_requests_regression COMMAND RhineNativeHudRegression
+                                                               "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                               --plugin-reload-account-requests)
+set_tests_properties(qt_plugin_reload_account_requests_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_plugin_reload_archive_preservation_regression COMMAND RhineNativeHudRegression
+                                                                  "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                                  --plugin-reload-archive-preservation)
+set_tests_properties(qt_plugin_reload_archive_preservation_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 if(RHINE_ENABLE_UPDATER)
     qt_add_executable(RhineUpdaterRegression Qt/tests/AppUpdaterChecks.cpp)
