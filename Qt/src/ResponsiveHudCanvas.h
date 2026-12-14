@@ -74,6 +74,7 @@ class ResponsiveHudCanvas {
     void roundedImage(QString key, QRectF rect, double radius);
     void hit(QRectF rect, QString action, QString label, QJsonObject details = {});
     void field(QString name, QRectF rect);
+    void fieldUnclipped(QString name, QRectF rect);
     void button(QRectF rect, QString title, QString action, bool primary = false, bool selected = false);
     void actionButton(QRectF rect, QString iconName, QString title, QString action, bool primary = false,
                       bool selected = false, bool enabled = true);
@@ -91,6 +92,7 @@ class ResponsiveHudCanvas {
     void finish();
 
   private:
+    void storeField(QString name, QRectF rect);
     QString fitText(QString value, double size, double width, const QString &weight);
     Glyphs &m_glyphs;
     const bool m_dark;
