@@ -749,7 +749,16 @@ QJsonObject ResponsiveHudLayout::state(QJsonObject s) const {
     s["inputY"] = input["y"];
     s["inputWidth"] = input["width"];
     s["inputHeight"] = input["height"];
-    s["compactInputVisible"] = !input.isEmpty();
+    const auto clip = m_fields.value("compactScrollRect").toObject();
+    const QJsonObject window =
+        clip.isEmpty() ? QJsonObject{{"x", 0.}, {"y", 0.}, {"width", 393. * m_unit}, {"height", 1080.}}
+                       : clip;
+    s["inputClip"] = window;
+    const QRectF windowRect(window["x"].toDouble(), window["y"].toDouble(), window["width"].toDouble(),
+                            window["height"].toDouble());
+    const QRectF inputRect(input["x"].toDouble(), input["y"].toDouble(), input["width"].toDouble(),
+                           input["height"].toDouble());
+    s["compactInputVisible"] = !input.isEmpty() && !inputRect.intersected(windowRect).isEmpty();
     for (const auto &name : {QString("account"), QString("captcha"), QString("submit")}) {
         s["compact" + name] = m_fields.value(name);
     }

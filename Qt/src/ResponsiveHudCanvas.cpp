@@ -316,6 +316,10 @@ void ResponsiveHudCanvas::hit(QRectF r, QString action, QString label, QJsonObje
     details["fixed"] = true;
     hits.append(details);
 }
+void ResponsiveHudCanvas::storeField(QString name, QRectF r) {
+    fields[name] = QJsonObject{
+        {"x", r.x() * unit}, {"y", r.y() * unit}, {"width", r.width() * unit}, {"height", r.height() * unit}};
+}
 void ResponsiveHudCanvas::field(QString name, QRectF r) {
     if (m_content) {
         const double bottom = interactionBottom();
@@ -324,8 +328,11 @@ void ResponsiveHudCanvas::field(QString name, QRectF r) {
     if (r.isEmpty()) {
         return;
     }
-    fields[name] = QJsonObject{
-        {"x", r.x() * unit}, {"y", r.y() * unit}, {"width", r.width() * unit}, {"height", r.height() * unit}};
+    storeField(name, r);
+}
+/** 输入层要按未裁剪几何交给 QML 自己裁剪：被内容带裁掉的部分不能连坐标一起消失。 */
+void ResponsiveHudCanvas::fieldUnclipped(QString name, QRectF r) {
+    storeField(name, r);
 }
 void ResponsiveHudCanvas::button(QRectF r, QString title, QString action, bool primary, bool selected) {
     fill(r, primary ? amber : selected ? raised : surface);

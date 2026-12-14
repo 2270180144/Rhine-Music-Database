@@ -12896,6 +12896,146 @@ bool checkPlaybackFollowGuard(Host &host, const QJsonObject &content) {
     return true;
 }
 
+namespace {
+/** #146：紧凑歌单内搜索页滚动时，state 输入层必须与搜索框同坐标，且离开视口后被裁剪。 */
+bool checkSearchScrollFollow(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    std::unique_ptr<MusicLibrary> music(createTestMusicLibrary(&host, hudTestProvider(), content));
+    const auto track = [](int id, QString title) {
+        auto value = song(id);
+        value["title"] = title;
+        value["album"] = "Archive";
+        value["artist"] = "Artist";
+        value["provider"] = hudTestProvider();
+        return value;
+    };
+    QJsonArray songs;
+    for (int index = 1; index <= 60; ++index) {
+        songs.append(track(index, QStringLiteral("Remote %1").arg(index, 3, 10, QLatin1Char('0'))));
+    }
+    QJsonArray ids;
+    for (const auto &value : songs) {
+        ids.append(value.toObject()["id"]);
+    }
+    auto directory = std::make_shared<MusicDirectory>();
+    directory->item = MusicData::item("playlist", "88", "核心歌单");
+    directory->item["trackCount"] = songs.size();
+    directory->songs = songs;
+    directory->ids = ids;
+    directory->cursor = ids.size();
+    directory->parentLane = 2;
+    music->directory = directory;
+    music->current = directory->item;
+    music->tracks = songs;
+    music->trackIDs = ids;
+    music->trackCursor = ids.size();
+    music->selectedLane = 2;
+    music->player.queue.replace(songs);
+    music->player.current = songs.first().toObject();
+    music->player.queue.select(0);
+    host.fixture = [songs](QString route, QJsonObject) {
+        QJsonValue value;
+        if (route.endsWith("/songs")) {
+            value = songs;
+        }
+        return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", value}}}};
+    };
+    HudSceneActions scene;
+    scene.mode = [](QString) {};
+    scene.pointer = [](QString, double, double, double) {};
+    NativeHud hud(&host, &glyphs, music.get(), scene);
+    hud.reduced = true;
+    const QJsonObject frame{{"mode", "archive"}, {"detail", 1}, {"selected", 0}};
+    music->frame = frame;
+    constexpr double width = 393. * 1080 / 852;
+    hud.draw(frame, width, 1);
+    const auto homeState = hud.state();
+    const auto homeClip = homeState["inputClip"].toObject();
+    const double homeUnit = homeState["compactUnit"].toDouble();
+    if (!homeState["compactScrollRect"].isNull()
+        && !homeState["compactScrollRect"].toObject().isEmpty()) {
+        qCritical() << "Expected empty compactScrollRect on compact home:" << homeState["compactScrollRect"];
+        return false;
+    }
+    if (homeClip["x"].toDouble() != 0. || homeClip["y"].toDouble() != 0.
+        || std::abs(homeClip["width"].toDouble() - 393. * homeUnit) > 0.5
+        || std::abs(homeClip["height"].toDouble() - 1080.) > 0.5) {
+        qCritical() << "Fallback inputClip height must be full stage 1080:" << homeClip << "unit" << homeUnit;
+        return false;
+    }
+    hud.action("mobile:playlist-search");
+    hud.draw(frame, width, 2);
+    hud.setQuery("Remote");
+    hud.draw(frame, width, 3);
+    const double unit = hud.state()["compactUnit"].toDouble();
+    const auto input = [&] {
+        const auto state = hud.state();
+        return QRectF(state["inputX"].toDouble(), state["inputY"].toDouble(),
+                      state["inputWidth"].toDouble(), state["inputHeight"].toDouble());
+    };
+    const QRectF start = input();
+    if (!qFuzzyCompare(start.x() + 1, 58. * unit + 1) || !qFuzzyCompare(start.width() + 1, 277. * unit + 1) ||
+        !qFuzzyCompare(start.height() + 1, 47. * unit + 1)) {
+        qCritical() << "Search input rect no longer matches the drawn field:" << start << "unit" << unit;
+        return false;
+    }
+    if (std::abs(start.y() - 130. * unit) > 0.5) {
+        qCritical() << "Search input did not start at the content top:" << start << "unit" << unit;
+        return false;
+    }
+    const auto viewport = hud.state()["inputClip"].toObject();
+    if (std::abs(viewport["y"].toDouble() - 130. * unit) > 0.5 || viewport["height"].toDouble() <= 0) {
+        qCritical() << "Search input clip window is not reported:" << viewport << "unit" << unit;
+        return false;
+    }
+    if (hud.state()["modal"].toString() != "search" || !hud.state()["playlistSearchScoped"].toBool()
+        || hud.state()["playlistSearchActive"].toBool()) {
+        qWarning() << "Scoped search page no longer matches the reported user path:" << hud.state()["modal"]
+                   << hud.state()["playlistSearchScoped"] << hud.state()["playlistSearchActive"];
+    }
+    hud.wheel(width / 2, 300, 0, std::nullopt, 40. * unit);
+    hud.draw(frame, width, 4);
+    const QRectF partial = input();
+    const QRectF window(viewport["x"].toDouble(), viewport["y"].toDouble(), viewport["width"].toDouble(),
+                        viewport["height"].toDouble());
+    if (std::abs(partial.y() - (start.y() - 40. * unit)) > 0.5 || partial.height() != start.height()
+        || hud.state()["compactInputVisible"].toBool() != true) {
+        qCritical() << "Search input was shortened instead of scrolled:" << partial << "start" << start;
+        return false;
+    }
+    if (std::abs(partial.intersected(window).height() - 7. * unit) > 0.5) {
+        qCritical() << "Partial clip band is wrong:" << partial.intersected(window) << "unit" << unit;
+        return false;
+    }
+    hud.wheel(width / 2, 300, 0, std::nullopt, 200. * unit);
+    hud.draw(frame, width, 5);
+    const QRectF outside = input();
+    if (std::abs(outside.y() - (start.y() - 240. * unit)) > 0.5 || !outside.intersected(window).isEmpty()
+        || hud.state()["compactInputVisible"].toBool()) {
+        qCritical() << "Search input stayed visible after leaving the viewport:" << outside << "window" << window;
+        return false;
+    }
+    hud.wheel(width / 2, 300, 0, std::nullopt, -500. * unit);
+    hud.draw(frame, width, 6);
+    const QRectF restored = input();
+    if (std::abs(restored.y() - start.y()) > 0.5 || hud.state()["compactInputVisible"].toBool() != true) {
+        qCritical() << "Search input did not come back after scrolling the field back:" << restored << "start" << start;
+        return false;
+    }
+    hud.draw(frame, 1920., 7);
+    const auto desktop = hud.state();
+    if (desktop["compactLayout"].toBool() || desktop.contains("inputClip")
+        || desktop["inputWidth"].toDouble() <= 0. || desktop["inputHeight"].toDouble() <= 0.) {
+        qCritical() << "Desktop search input state is unexpected:" << desktop["compactLayout"]
+                    << desktop.contains("inputClip") << desktop["inputWidth"] << desktop["inputHeight"];
+        return false;
+    }
+    qInfo() << "Search scroll follow checks passed";
+    return true;
+}
+
+}
+
 #ifdef RHINE_HUD_REGRESSION_TEST_MAIN
 /** 插件安装与同步阻塞链路：阻塞作用域仅主线程计数、解除后按最新值发布、动作延迟出输入栈。 */
 bool checkPluginInstallDeferral(const QString &root, const QJsonObject &content) {
@@ -13160,6 +13300,10 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--album-scroll-rail")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkAlbumScrollRail(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--search-scroll-follow")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkSearchScrollFollow(root, glyphs, content) ? 0 : 1;
     }
     return runNativeHudChecks(root, glyphs) ? 0 : 1;
 }

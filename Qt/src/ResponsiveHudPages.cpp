@@ -1541,7 +1541,7 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
         return y + m_scroll + ((resultCount + 1) / 2) * 224 + 20;
     }
     c.terminalSearchField({20, y, 353, 47});
-    c.field("input", {58, y, 277, 47});
+    c.fieldUnclipped("input", {58, y, 277, 47});
     c.hit({329, y, 44, 47}, "mobile:search-submit", "检索");
     y += 54;
     const bool scopedPlaylistSearch = search && s["playlistSearchScoped"].toBool();

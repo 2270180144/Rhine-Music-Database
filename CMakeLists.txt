@@ -1342,6 +1342,10 @@ add_test(NAME qt_plugin_reload_archive_preservation_regression COMMAND RhineNati
                                                                   "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
                                                                   --plugin-reload-archive-preservation)
 set_tests_properties(qt_plugin_reload_archive_preservation_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_search_scroll_follow_regression COMMAND RhineNativeHudRegression
+                                                        "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                        --search-scroll-follow)
+set_tests_properties(qt_search_scroll_follow_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 if(RHINE_ENABLE_UPDATER)
     qt_add_executable(RhineUpdaterRegression Qt/tests/AppUpdaterChecks.cpp)

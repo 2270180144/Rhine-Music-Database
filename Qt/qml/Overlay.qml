@@ -767,182 +767,220 @@ Item {
             }
         }
     }
-    Rectangle {
-        visible: searchInput.visible
-        x: searchInput.x
-        y: searchInput.y
-        width: searchInput.width
-        height: searchInput.height
-        readonly property bool nativeGlass: overlay.glassPage && rhine.state.nativeGlassPage === true
-        color: nativeGlass && rhine.state.glassInsetColor
-            ? rhine.state.glassInsetColor : (rhine.state.dark ? "#ffffff" : "#141613")
-        // 玻璃遮罩下由 Qt 补齐输入区域的底色，保留文字、光标及输入法绘制。
-        opacity: nativeGlass ? (searchInput.playlistSearch ? 1 : (rhine.state.modalOpacity || 0))
-            : overlay.glassPage || searchInput.modalSearch ? 0 : (rhine.state.modalOpacity || 0) * 0.045
-    }
-    TextInput {
-        id: searchInput
-        objectName: "musicSearchInput"
-        readonly property bool playlistSearch: rhine.state.playlistSearchActive === true
-        readonly property bool playlistPageSearch: rhine.state.playlistSearchScoped === true
-        readonly property bool modalSearch: rhine.state.modal === "search" || rhine.state.modal === "saved"
-        readonly property bool aggregateSearch: rhine.state.aggregateSearch === true
-        readonly property real inputOffset: playlistSearch ? 0 : (rhine.state.modalOffset || 0)
-        readonly property real searchFontSize: {
-            if (playlistSearch) {
-                return 14;
-            }
-            if (overlay.compactLayout) {
-                return (rhine.state.compactAggregateSearch ? 16 : 14) * rhine.state.compactUnit;
-            }
-            return 22;
+    Item {
+        id: searchViewport
+        readonly property var region: rhine.state.inputClip
+        readonly property bool clipped: overlay.compactLayout && !!region
+        x: clipped ? region.x * overlay.stageScale : 0
+        y: clipped ? region.y * overlay.stageScale : 0
+        width: clipped ? region.width * overlay.stageScale : parent.width
+        height: clipped ? region.height * overlay.stageScale : parent.height
+        clip: clipped
+        Rectangle {
+            visible: searchInput.visible
+            x: searchInput.x
+            y: searchInput.y
+            width: searchInput.width
+            height: searchInput.height
+            readonly property bool nativeGlass: overlay.glassPage && rhine.state.nativeGlassPage === true
+            color: nativeGlass && rhine.state.glassInsetColor
+                ? rhine.state.glassInsetColor : (rhine.state.dark ? "#ffffff" : "#141613")
+            // 玻璃遮罩下由 Qt 补齐输入区域的底色，保留文字、光标及输入法绘制。
+            opacity: nativeGlass ? (searchInput.playlistSearch ? 1 : (rhine.state.modalOpacity || 0))
+                : overlay.glassPage || searchInput.modalSearch ? 0 : (rhine.state.modalOpacity || 0) * 0.045
         }
-        readonly property string searchPlaceholder: {
-            if (playlistPageSearch) {
-                return "搜索当前歌单中的歌曲、歌手或专辑";
+        TextInput {
+            id: searchInput
+            objectName: "musicSearchInput"
+            readonly property bool playlistSearch: rhine.state.playlistSearchActive === true
+            readonly property bool playlistPageSearch: rhine.state.playlistSearchScoped === true
+            readonly property bool modalSearch: rhine.state.modal === "search" || rhine.state.modal === "saved"
+            readonly property bool searchSessionActive: modalSearch || playlistSearch
+            readonly property bool aggregateSearch: rhine.state.aggregateSearch === true
+            property bool wasSessionActive: false
+            readonly property real inputOffset: playlistSearch ? 0 : (rhine.state.modalOffset || 0)
+            readonly property real searchFontSize: {
+                if (playlistSearch) {
+                    return 14;
+                }
+                if (overlay.compactLayout) {
+                    return (rhine.state.compactAggregateSearch ? 16 : 14) * rhine.state.compactUnit;
+                }
+                return 22;
             }
-            if (playlistSearch) {
-                return "搜索当前歌单内的歌曲";
-            }
-            if (rhine.state.desktopMusicSearch && rhine.state.modal === "search") {
+            readonly property string searchPlaceholder: {
+                if (playlistPageSearch) {
+                    return "搜索当前歌单中的歌曲、歌手或专辑";
+                }
+                if (playlistSearch) {
+                    return "搜索当前歌单内的歌曲";
+                }
+                if (rhine.state.desktopMusicSearch && rhine.state.modal === "search") {
+                    return "搜索歌曲、歌手、专辑或歌单";
+                }
+                if (rhine.state.localMusic) {
+                    return "检索本地歌曲、歌手、专辑或文件夹";
+                }
                 return "搜索歌曲、歌手、专辑或歌单";
             }
-            if (rhine.state.localMusic) {
-                return "检索本地歌曲、歌手、专辑或文件夹";
-            }
-            return "搜索歌曲、歌手、专辑或歌单";
-        }
-        readonly property color searchTextColor: {
-            if (overlay.compactGlass) {
-                return "#ecf1f8";
-            }
-            if (modalSearch || playlistSearch) {
-                return rhine.state.dark ? "#e9e7da" : "#222a25";
-            }
-            return rhine.state.dark ? "#ebebeb" : "#141613";
-        }
-        verticalAlignment: TextInput.AlignVCenter
-        leftPadding: overlay.compactLayout ? 0 : (playlistSearch ? 14 : 18) * overlay.stageScale
-        rightPadding: 14 * overlay.stageScale
-        renderType: Text.NativeRendering
-        visible: (modalSearch || playlistSearch) && (!overlay.compactLayout || rhine.state.compactInputVisible === true)
-        enabled: !rhine.state.closing
-        x: (rhine.state.inputX || 0) * overlay.stageScale
-        y: ((rhine.state.inputY || 302) + inputOffset) * overlay.stageScale
-        width: (rhine.state.inputWidth || 0) * overlay.stageScale
-        height: (rhine.state.inputHeight || 54) * overlay.stageScale
-        font.family: rhineFontFamily
-        font.pixelSize: Math.min(searchFontSize * overlay.stageScale * overlay.textScale,
-                                 Math.max(searchFontSize * overlay.stageScale, height - 8 * overlay.stageScale))
-        color: searchTextColor
-        opacity: overlay.compactLayout || playlistSearch ? 1 : (rhine.state.modalOpacity || 0)
-        clip: true
-        cursorVisible: activeFocus && !rhine.performance.idle
-        selectByMouse: true
-        Accessible.name: searchPlaceholder
-        function syncTextFromState() {
-            if (playlistSearch) {
-                text = rhine.state.detailQuery || "";
-            } else {
-                text = rhine.state.query || "";
-            }
-        }
-        onTextEdited: rhine.query(text)
-        onVisibleChanged: {
-            if (visible) {
-                syncTextFromState();
-                if (!rhine.state.compactAggregateSearch || !overlay.ios) {
-                    forceActiveFocus();
-                }
-            } else {
-                inputLayer.forceActiveFocus();
-            }
-        }
-        onEnabledChanged: {
-            if (enabled && visible && aggregateSearch && !rhine.state.compactAggregateSearch) {
-                syncTextFromState();
-                forceActiveFocus();
-            }
-        }
-        onAggregateSearchChanged: {
-            if (aggregateSearch && visible && enabled) {
-                syncTextFromState();
-                if (!rhine.state.compactAggregateSearch) {
-                    forceActiveFocus();
-                }
-            }
-        }
-        onPlaylistPageSearchChanged: {
-            if (visible) {
-                syncTextFromState();
-            }
-        }
-        Keys.onEscapePressed: {
-            if (playlistSearch) {
-                rhine.action("music:playlist-search-close");
-            } else {
-                rhine.action("close-modal");
-            }
-        }
-        function submitSearch(event) {
-            if (inputMethodComposing) {
-                event.accepted = false;
-                return;
-            }
-            event.accepted = true;
-            if (event.isAutoRepeat) {
-                return;
-            }
-            if (playlistSearch) {
-                rhine.action("music:playlist-search-close");
-            } else {
-                rhine.searchAccepted(text, event.modifiers);
-                if (rhine.state.compactAggregateSearch) {
-                    Qt.inputMethod.hide();
-                }
-            }
-        }
-        function cycleTag(event, backwards) {
-            if (!aggregateSearch || inputMethodComposing ||
-                (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
-                event.accepted = false;
-                return;
-            }
-            event.accepted = true;
-            if (!event.isAutoRepeat) {
-                rhine.key(backwards ? "Backtab" : "Tab", false);
-            }
-        }
-        Keys.onTabPressed: function (event) { cycleTag(event, (event.modifiers & Qt.ShiftModifier) !== 0) }
-        Keys.onBacktabPressed: function (event) { cycleTag(event, true) }
-        function moveSelection(event, key) {
-            if (!aggregateSearch || inputMethodComposing ||
-                (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier | Qt.ShiftModifier))) {
-                event.accepted = false;
-                return;
-            }
-            event.accepted = true;
-            rhine.key(key, false);
-        }
-        Keys.onUpPressed: function (event) { moveSelection(event, "ArrowUp") }
-        Keys.onDownPressed: function (event) { moveSelection(event, "ArrowDown") }
-        Keys.onReturnPressed: function (event) { submitSearch(event) }
-        Keys.onEnterPressed: function (event) { submitSearch(event) }
-        Text {
-            anchors.fill: parent
-            visible: !searchInput.playlistSearch && searchInput.text.length === 0 && !searchInput.preeditText
-            text: searchInput.searchPlaceholder
-            font: searchInput.font
-            leftPadding: searchInput.leftPadding
-            verticalAlignment: Text.AlignVCenter
-            color: {
+            readonly property color searchTextColor: {
                 if (overlay.compactGlass) {
-                    return "#9aa8be";
+                    return "#ecf1f8";
                 }
-                if (rhine.state.modal === "search" || rhine.state.modal === "saved") {
-                    return rhine.state.dark ? "#a2aa9d" : "#626b60";
+                if (modalSearch || playlistSearch) {
+                    return rhine.state.dark ? "#e9e7da" : "#222a25";
                 }
-                return "#777777";
+                return rhine.state.dark ? "#ebebeb" : "#141613";
+            }
+            verticalAlignment: TextInput.AlignVCenter
+            leftPadding: overlay.compactLayout ? 0 : (playlistSearch ? 14 : 18) * overlay.stageScale
+            rightPadding: 14 * overlay.stageScale
+            renderType: Text.NativeRendering
+            visible: searchSessionActive && (!overlay.compactLayout || rhine.state.compactInputVisible === true)
+                && width > 0 && height > 0
+            enabled: !rhine.state.closing
+            x: (rhine.state.inputX || 0) * overlay.stageScale - searchViewport.x
+            y: ((rhine.state.inputY || 0) + inputOffset) * overlay.stageScale - searchViewport.y
+            width: (rhine.state.inputWidth || 0) * overlay.stageScale
+            height: (rhine.state.inputHeight || 0) * overlay.stageScale
+            // Item.clip 仅裁剪绘制，不裁剪指针命中；滚动超出视口的部分需同步屏蔽点击。
+            containmentMask: QtObject {
+                function contains(point) {
+                    if (point.x < 0 || point.x > searchInput.width
+                        || point.y < 0 || point.y > searchInput.height) {
+                        return false;
+                    }
+                    if (!searchViewport.clipped) {
+                        return true;
+                    }
+                    const viewportX = point.x + searchInput.x;
+                    const viewportY = point.y + searchInput.y;
+                    return viewportX >= 0 && viewportX <= searchViewport.width
+                        && viewportY >= 0 && viewportY <= searchViewport.height;
+                }
+            }
+            font.family: rhineFontFamily
+            font.pixelSize: Math.min(searchFontSize * overlay.stageScale * overlay.textScale,
+                                     Math.max(searchFontSize * overlay.stageScale, height - 8 * overlay.stageScale))
+            color: searchTextColor
+            opacity: overlay.compactLayout || playlistSearch ? 1 : (rhine.state.modalOpacity || 0)
+            clip: true
+            cursorVisible: activeFocus && !rhine.performance.idle
+            selectByMouse: true
+            Accessible.name: searchPlaceholder
+            function syncTextFromState() {
+                if (playlistSearch) {
+                    text = rhine.state.detailQuery || "";
+                } else {
+                    text = rhine.state.query || "";
+                }
+            }
+            onTextEdited: rhine.query(text)
+            onSearchSessionActiveChanged: {
+                if (!searchSessionActive) {
+                    wasSessionActive = false;
+                }
+            }
+            onVisibleChanged: {
+                if (visible) {
+                    syncTextFromState();
+                    const enteringSession = !wasSessionActive;
+                    wasSessionActive = searchSessionActive;
+                    // 紧凑模式下滚出再滚回属于同一搜索会话，不重复抢焦点，避免 iOS 自动拉起软键盘。
+                    if ((!rhine.state.compactAggregateSearch || !overlay.ios)
+                        && (!overlay.compactLayout || enteringSession)) {
+                        forceActiveFocus();
+                    }
+                } else {
+                    inputLayer.forceActiveFocus();
+                }
+            }
+            onEnabledChanged: {
+                if (enabled && visible && aggregateSearch && !rhine.state.compactAggregateSearch) {
+                    syncTextFromState();
+                    forceActiveFocus();
+                }
+            }
+            onAggregateSearchChanged: {
+                if (aggregateSearch && visible && enabled) {
+                    syncTextFromState();
+                    if (!rhine.state.compactAggregateSearch) {
+                        forceActiveFocus();
+                    }
+                }
+            }
+            onPlaylistPageSearchChanged: {
+                if (visible) {
+                    syncTextFromState();
+                }
+            }
+            Keys.onEscapePressed: {
+                if (playlistSearch) {
+                    rhine.action("music:playlist-search-close");
+                } else {
+                    rhine.action("close-modal");
+                }
+            }
+            function submitSearch(event) {
+                if (inputMethodComposing) {
+                    event.accepted = false;
+                    return;
+                }
+                event.accepted = true;
+                if (event.isAutoRepeat) {
+                    return;
+                }
+                if (playlistSearch) {
+                    rhine.action("music:playlist-search-close");
+                } else {
+                    rhine.searchAccepted(text, event.modifiers);
+                    if (rhine.state.compactAggregateSearch) {
+                        Qt.inputMethod.hide();
+                    }
+                }
+            }
+            function cycleTag(event, backwards) {
+                if (!aggregateSearch || inputMethodComposing ||
+                    (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+                    event.accepted = false;
+                    return;
+                }
+                event.accepted = true;
+                if (!event.isAutoRepeat) {
+                    rhine.key(backwards ? "Backtab" : "Tab", false);
+                }
+            }
+            Keys.onTabPressed: function (event) { cycleTag(event, (event.modifiers & Qt.ShiftModifier) !== 0) }
+            Keys.onBacktabPressed: function (event) { cycleTag(event, true) }
+            function moveSelection(event, key) {
+                if (!aggregateSearch || inputMethodComposing ||
+                    (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier | Qt.ShiftModifier))) {
+                    event.accepted = false;
+                    return;
+                }
+                event.accepted = true;
+                rhine.key(key, false);
+            }
+            Keys.onUpPressed: function (event) { moveSelection(event, "ArrowUp") }
+            Keys.onDownPressed: function (event) { moveSelection(event, "ArrowDown") }
+            Keys.onReturnPressed: function (event) { submitSearch(event) }
+            Keys.onEnterPressed: function (event) { submitSearch(event) }
+            Text {
+                anchors.fill: parent
+                visible: !searchInput.playlistSearch && searchInput.text.length === 0 && !searchInput.preeditText
+                text: searchInput.searchPlaceholder
+                font: searchInput.font
+                leftPadding: searchInput.leftPadding
+                verticalAlignment: Text.AlignVCenter
+                color: {
+                    if (overlay.compactGlass) {
+                        return "#9aa8be";
+                    }
+                    if (rhine.state.modal === "search" || rhine.state.modal === "saved") {
+                        return rhine.state.dark ? "#a2aa9d" : "#626b60";
+                    }
+                    return "#777777";
+                }
             }
         }
     }
