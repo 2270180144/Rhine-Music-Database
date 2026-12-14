@@ -588,6 +588,54 @@ int main(int argc, char **argv) {
               hydrated.at(4)["id"] == "1",
           "late hydration preserves the original order, current song and play-next after leaving shuffle");
 
+    QJsonArray firstPage;
+    for (int index = 1; index <= 100; ++index) {
+        firstPage.append(song(QString::number(index)));
+    }
+    hydrated.setShuffle(true);
+    hydrated.selectCollectionTrack("deferred-full-shuffle", ids, firstPage, song("1"), true);
+    check(hydrated.isLoading() && hydrated.size() == 100 && hydrated.at(0)["id"] == "1" &&
+              hydrated.at(1)["id"] == "2" && hydrated.orderBeforeShuffle().isEmpty(),
+          "loading collection stays unshuffled until all tracks are hydrated");
+    check(waitFor([&] { return !hydrated.isLoading(); }) && hydrated.size() == 205 && hydrated.index() == 0 &&
+              hydrated.current()["id"] == "1" && hydrated.orderBeforeShuffle().size() == 205,
+          "completed collection triggers a single full-queue shuffle");
+    bool tailInHead = false;
+    for (int row = 1; row < 100; ++row) {
+        if (hydrated.at(row)["id"].toString().toInt() > 100) {
+            tailInHead = true;
+            break;
+        }
+    }
+    check(tailInHead, "full-queue shuffle mixes tracks beyond 100 into the front of the queue");
+    hydrated.setShuffle(false);
+    bool restoredOrder = hydrated.size() == 205;
+    for (int row = 0; row < 205 && restoredOrder; ++row) {
+        restoredOrder = hydrated.at(row)["id"].toString() == QString::number(row + 1);
+    }
+    check(restoredOrder, "leaving shuffle after deferred shuffle restores the original full order");
+
+    hydrated.selectCollectionTrack("mid-load-shuffle", ids, firstPage, song("1"), true);
+    check(hydrated.isLoading(), "mid-load shuffle starts with loading collection");
+    hydrated.setShuffle(true);
+    check(hydrated.isLoading() && hydrated.at(1)["id"] == "2" && hydrated.orderBeforeShuffle().isEmpty(),
+          "enabling shuffle mid-load defers until hydration completes");
+    check(waitFor([&] { return !hydrated.isLoading(); }) && hydrated.size() == 205 &&
+              hydrated.orderBeforeShuffle().size() == 205 && hydrated.current()["id"] == "1",
+          "mid-load shuffle runs across the full queue once hydration finishes");
+    hydrated.setShuffle(false);
+
+    refuse = true;
+    hydrated.setShuffle(true);
+    hydrated.selectCollectionTrack("shuffle-failing", {"1", "2", "3", "207"},
+                                   {song("1"), song("2"), song("3")}, song("2"));
+    check(waitFor([&] { return !hydrated.isLoading(); }) && hydrated.size() == 3 &&
+              hydrated.at(0)["id"] == "1" && hydrated.at(1)["id"] == "2" && hydrated.at(2)["id"] == "3" &&
+              hydrated.orderBeforeShuffle().isEmpty(),
+          "failed hydration does not shuffle a partial queue");
+    refuse = false;
+    hydrated.setShuffle(false);
+
     checkPlaybackRecovery(directory.path(), check);
 
     qInfo() << "Playback queue core tests:" << testCount << (passed ? "passed" : "FAILED");
