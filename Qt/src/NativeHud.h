@@ -359,6 +359,7 @@ class NativeHud : public QObject {
     bool m_playMorphReady = false;
     GlassPlayerBar::PlayMotion m_glassPlayMotion;
     bool m_boxedPlayButton = false;
+    bool m_musicVideoActive = false;
     double m_interfaceScale = 1.;
     double m_appliedInterfaceScale = 1.;
     double textScale() const {

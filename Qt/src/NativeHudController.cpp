@@ -126,6 +126,7 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
 #endif
     discRotation = PlatformFeatures::discRotationAvailable() && host->preference("disc-rotation") == "on";
     m_boxedPlayButton = host->preference("play-button-style") == "boxed";
+    m_musicVideoActive = PlatformFeatures::MusicVideo && host->preference("mv-auto") == "on";
     const auto *textScaleSetting = SettingsSchema::find("text-scale");
     m_interfaceScale =
         PlatformFeatures::textScaleAvailable()
@@ -189,6 +190,9 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
             [this, textScaleSetting](const QString &key, const QString &value) {
                 if (key == "play-button-style") {
                     m_boxedPlayButton = value == "boxed";
+                } else if (PlatformFeatures::MusicVideo && key == "mv-auto") {
+                    m_musicVideoActive = value == "on";
+                    m_host->invalidate();
                 } else if (key == textScaleSetting->binding.preferenceKey &&
                            PlatformFeatures::textScaleAvailable()) {
                     const auto percent =

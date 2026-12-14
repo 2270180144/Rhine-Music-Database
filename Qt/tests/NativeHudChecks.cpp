@@ -22,6 +22,7 @@
 #include "MusicData.h"
 #include "MusicDiscover.h"
 #include "PlayerBar.h"
+#include "PlayerIcons.h"
 #include "SettingsCard.h"
 #include "SettingsSchema.h"
 #include "DiscoverArtwork.h"
@@ -1999,41 +2000,35 @@ bool checkPlayerBarControlLayout(Glyphs &glyphs) {
                 }
             }
         }
-        // A3：用實際字形寬度量測 MV / 歌詞文字盒，不得壓到時長文字盒或中央播放鍵。
-        QStringList clockTexts;
-        QRectF mvText;
-        QRectF lyricText;
-        QRectF clockUnion;
+        // A3：检查真实图标轮廓，避免文字替换后重叠检查失效。
+        QRectF mvIcon, lyricIcon, clockUnion;
+        QPointF origin;
         for (const auto &value : drawing.commands) {
             const auto command = value.toArray();
-            if (command.at(0).toString() != "text") {
-                continue;
-            }
-            const auto text = command.at(1).toString();
-            if (text == "MV") {
-                mvText = playerBarTextRect(glyphs, command);
-            } else if (text == "词") {
-                lyricText = playerBarTextRect(glyphs, command);
-            } else if (QRegularExpression(QStringLiteral("^\\d+:\\d\\d$")).match(text).hasMatch()) {
-                clockTexts.append(text);
-                const auto rect = playerBarTextRect(glyphs, command);
-                clockUnion = clockUnion.isNull() ? rect : clockUnion.united(rect);
+            if (command.first() == "translate") {
+                origin = {command.at(1).toDouble(), command.at(2).toDouble()};
+            } else if (command.first() == "fill-path") {
+                const auto path = command.at(1).toString();
+                if (path == PlayerIcons::musicTv || path == PlayerIcons::quote) {
+                    auto &bounds = path == PlayerIcons::musicTv ? mvIcon : lyricIcon;
+                    bounds = glyphs.path(path).boundingRect().translated(origin);
+                }
+            } else if (command.first() == "text" && QRegularExpression(QStringLiteral("^\\d+:\\d\\d$"))
+                                                        .match(command.at(1).toString())
+                                                        .hasMatch()) {
+                clockUnion = clockUnion.united(playerBarTextRect(glyphs, command));
             }
         }
-        const auto centerX = row.center().x();
+        if (mv != !mvIcon.isEmpty() || lyricsButton != !lyricIcon.isEmpty()) {
+            failures.append("图标与点击区域不一致");
+        }
         const auto clockWidth = 50. + 22. * (glyphs.textScale() - 1.);
-        const auto transportRight = glass ? centerX + 78. : centerX + 110. + clockWidth;
-        if (!mvText.isNull() && !clockUnion.isNull() && playerBarOverlap(mvText, clockUnion) > .5) {
-            failures.append(QStringLiteral("MV文字×时長文字"));
-        }
-        if (!lyricText.isNull() && !clockUnion.isNull() && playerBarOverlap(lyricText, clockUnion) > .5) {
-            failures.append(QStringLiteral("词文字×时長文字"));
-        }
-        if (!mvText.isNull() && mvText.left() < transportRight + 12. - .5) {
-            failures.append(QStringLiteral("MV文字越過transportRight"));
-        }
-        if (!lyricText.isNull() && lyricText.left() < transportRight + 12. - .5) {
-            failures.append(QStringLiteral("词文字越過transportRight"));
+        const auto transportRight = glass ? row.center().x() + 89. : row.center().x() + 110. + clockWidth;
+        for (const auto &bounds : {mvIcon, lyricIcon}) {
+            if (!bounds.isEmpty() &&
+                (bounds.left() < transportRight + 11.5 || bounds.intersects(clockUnion))) {
+                failures.append("图标与播放控件重叠");
+            }
         }
         // A4：可見性門檻（非透明 mv=true）：>=1492 三者必須都在，1122.3 三者必須都不在。
         QRectF infoLyricsRect;
@@ -2066,11 +2061,14 @@ bool checkPlayerBarControlLayout(Glyphs &glyphs) {
         if (verbose || !failures.isEmpty()) {
             qInfo().noquote() << "[playerbar-geometry] glass=" << (glass ? 1 : 0) << "w=" << width
                               << "mv=" << (mv ? 1 : 0) << "sleep=" << (sleep ? 1 : 0)
-                              << "lyricBtn=" << (lyricsButton ? 1 : 0) << "infoLyrics=" << (infoLyrics ? 1 : 0)
-                              << "mvTextW=" << QString::number(mvText.width(), 'f', 2) << "ciTextW="
-                              << QString::number(lyricText.width(), 'f', 2) << "transportRight="
-                              << QString::number(transportRight, 'f', 2) << "infoLyricsRect=[" << QString::number(infoLyricsRect.left(), 'f', 1) << "," << QString::number(infoLyricsRect.width(), 'f', 1) << "] overlaps=" << failures.size()
-                              << (failures.isEmpty() ? "PASS" : "FAIL")
+                              << "lyricBtn=" << (lyricsButton ? 1 : 0)
+                              << "infoLyrics=" << (infoLyrics ? 1 : 0)
+                              << "mvIconW=" << QString::number(mvIcon.width(), 'f', 2)
+                              << "lyricsIconW=" << QString::number(lyricIcon.width(), 'f', 2)
+                              << "transportRight=" << QString::number(transportRight, 'f', 2)
+                              << "infoLyricsRect=[" << QString::number(infoLyricsRect.left(), 'f', 1) << ","
+                              << QString::number(infoLyricsRect.width(), 'f', 1)
+                              << "] overlaps=" << failures.size() << (failures.isEmpty() ? "PASS" : "FAIL")
                               << (failures.isEmpty() ? QString() : failures.join(QLatin1Char(',')));
         }
         return {failures.isEmpty(), failures.join(QLatin1Char(','))};
@@ -2141,6 +2139,13 @@ bool checkPlayerBarControlLayout(Glyphs &glyphs) {
 }
 // ===== end issue #149 =====
 
+bool hasPlayerIcon(const QJsonArray &commands, const QString &icon) {
+    return std::any_of(commands.begin(), commands.end(), [&](const QJsonValue &value) {
+        const auto op = value.toArray();
+        return op.first() == "fill-path" && op.at(1) == icon;
+    });
+}
+
 bool checkPlayerBar(Glyphs &glyphs) {
     PlayerBar::State state;
     state.title = "Control's Wishes / 很长的歌曲标题用于验证文本裁切边界";
@@ -2192,6 +2197,36 @@ bool checkPlayerBar(Glyphs &glyphs) {
     for (const auto &mode : {QString("off"), QString("all"), QString("one"), QString("shuffle")}) {
         state.mode = mode;
         const auto drawing = PlayerBar::render(state, {0, 984, 1920, PlayerBar::RowHeight}, false, glyphs);
+        const auto &modeIcon = mode == "one"       ? PlayerIcons::repeatOne
+                               : mode == "all"     ? PlayerIcons::repeat
+                               : mode == "shuffle" ? PlayerIcons::shuffle
+                                                   : PlayerIcons::sequence;
+        if (!hasPlayerIcon(drawing.commands, modeIcon) ||
+            !hasPlayerIcon(drawing.commands, PlayerIcons::timer)) {
+            return false;
+        }
+        auto selected = state;
+        selected.lyricsActive = mode == "one" || mode == "shuffle";
+        selected.musicVideoActive = mode == "all" || mode == "shuffle";
+        const QRectF bar(0, 0, 1920, PlayerBar::RowHeight);
+        const auto active = PlayerBar::render(selected, bar, true, glyphs);
+        if (!hasPlayerIcon(active.commands,
+                          selected.lyricsActive ? PlayerIcons::quoteFill : PlayerIcons::quote) ||
+            !hasPlayerIcon(active.commands,
+                          selected.musicVideoActive ? PlayerIcons::musicTvFill : PlayerIcons::musicTv)) {
+            return false;
+        }
+        const auto folder = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+        if (!folder.isEmpty()) {
+            QDir().mkpath(folder);
+            QImage image(3840, 192, QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::transparent);
+            QPainter painter(&image);
+            painter.scale(2, 2);
+            glyphs.commands(painter, active.commands, [](QString) { return QImage(); });
+            painter.end();
+            image.save(folder + "/player-icons-" + mode + ".png");
+        }
         for (const auto &action : {QString("music:like-current"), QString("player:mode")}) {
             const auto hit = getHit(drawing.hits, action);
             if (hit.isEmpty() || hit["y"].toDouble() + hit["height"].toDouble() / 2 != 1032) {
@@ -2242,6 +2277,16 @@ bool checkGlassPlayerBar(Host &host, Glyphs &glyphs, const QJsonObject &content)
     NativeHud hud(&host, &glyphs, &music, {});
     hud.reduced = true;
     const QJsonObject classic{{"mode", "archive"}};
+    if constexpr (PlatformFeatures::MusicVideo) {
+        for (bool enabled : {true, false}) {
+            host.preferenceChanged("mv-auto", enabled ? "on" : "off");
+            hud.draw(classic, 1920, 0.);
+            if (!hasPlayerIcon(hud.commands, enabled ? PlayerIcons::musicTvFill : PlayerIcons::musicTv)) {
+                qCritical() << "MV preference did not update the playback bar";
+                return false;
+            }
+        }
+    }
     QJsonObject glass = classic;
     glass["glassCase"] = true;
     const auto hasPlayingTitle = [&](const QJsonArray &commands) {
@@ -11083,6 +11128,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("portrait glass contrast", checkPortraitGlassContrast(host, glyphs, content));
 
     // #149 播放條控件排布（幾何檢查不需要音樂來源外掛）。
+    ok &= record("player bar", checkPlayerBar(glyphs));
     ok &= record("player bar control layout", checkPlayerBarControlLayout(glyphs));
 
     QStringList providers;
@@ -11119,7 +11165,6 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("card material cache", checkCardMaterialCache());
 #endif
     ok &= record("collection card", checkCollectionCard(root, glyphs, content));
-    ok &= record("player bar", checkPlayerBar(glyphs));
     ok &= record("player input", checkPlayerInput(root, glyphs, content));
     ok &= record("scene archive drag", checkSceneArchiveDrag(root));
     int testCount = 0;
