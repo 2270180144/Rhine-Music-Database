@@ -1,4 +1,5 @@
 #include "WindowsTransitionPlayer.h"
+#include "PlaybackCapabilities.h"
 #include "AppleTransitionAudio.h"
 #include "AudioPlayer.h"
 #include "AppStorage.h"
@@ -152,9 +153,11 @@ void WindowsTransitionPlayer::setPaused(bool value) {
     prerolled = false;
     audio->control(value ? "pause" : "resume");
 }
+#if RHINE_DSP
 void WindowsTransitionPlayer::updateDsp(const RhineDspConfig *config) {
     audio->pcm.updateDsp(config);
 }
+#endif
 void WindowsTransitionPlayer::setVolume(float value) {
     // A borrowed session shares the user's volume holder; fade only its PCM output gain.
     if (isBorrowed()) {
@@ -173,8 +176,7 @@ void WindowsTransitionPlayer::enableSpectrum(bool enabled) {
     audio->enableSpectrum(enabled);
 }
 WindowsTransitionPlayer::TransitionOutput WindowsTransitionPlayer::transitionOutput() {
-    const auto backend = qEnvironmentVariable("QT_MEDIA_BACKEND");
-    if (!backend.isEmpty() && backend != "ffmpeg") {
+    if (!PlaybackCapabilities::configured().automaticTransition) {
         return TransitionOutput::Unsupported;
     }
     return QMediaDevices::defaultAudioOutput().isNull() ||

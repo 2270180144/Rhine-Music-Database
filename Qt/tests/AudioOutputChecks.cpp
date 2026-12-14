@@ -2,10 +2,11 @@
 #include "AudioOutputFormat.h"
 #include "AudioResampler.h"
 #include "AudioPlayer.h"
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) && RHINE_DSP
 #include "WindowsDsp.h"
 #include "DspDetails.h"
 #endif
+#include "PlaybackCapabilities.h"
 #include "PlaybackDiagnostics.h"
 #include <QCoreApplication>
 #include <QDataStream>
@@ -187,7 +188,7 @@ bool signalChecks() {
                 "Float-to-Int16 quantization owns TPDF dither at the final conversion");
     return ok;
 }
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) && RHINE_DSP
 // 无声卡的 CI 也必须经过生产转换器，检查整型 PCM、浮点直通和格式重建。
 bool windowsDspChecks() {
     RhineDspConfig config;
@@ -464,12 +465,14 @@ class AudioPlayerRegression {
         ok &= check(measured["outputClientFormatStatus"].toInt() == 1 &&
                         measured["outputSampleRateHz"].toInt() > 0,
                     "Panel snapshot contains opened client format facts");
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) && RHINE_DSP
         const bool requested = AppStorage::settings().value("panel/dsp-gain").toInt() == -6;
         ok &= check(measured["dspBypass"].toBool() == !requested &&
                         (!requested || (measured["dspFrames"].toInt() > 0 &&
                                        std::abs(measured["dspPeakAmplitude"].toDouble() - 0.1253) < 0.002)),
                     "WASAPI production path reports the processed fixture or bypass");
+#endif
+#ifdef Q_OS_WIN
         const bool exclusive = AppStorage::settings().value("panel/audio-exclusive") == "on";
         const auto validBits = measured["outputValidBits"].toInt();
         const auto containerBits = measured["outputContainerBits"].toInt();
@@ -477,6 +480,8 @@ class AudioPlayerRegression {
                         measured["outputWasapiError"].toInt() == 0 && validBits > 0 &&
                         validBits <= containerBits,
                     "Windows reports the mode and PCM bit depth of the opened endpoint");
+#endif
+#if defined(Q_OS_WIN) && RHINE_DSP
         if (requested) {
             auto settings = AppStorage::settings();
             settings.setValue("panel/dsp-bypass", "on");
@@ -489,7 +494,7 @@ class AudioPlayerRegression {
             settings.setValue("panel/dsp-gain", -3);
         }
 #endif
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+#if RHINE_DSP
         const auto volume = audio.output.volume();
         AppStorage::settings().setValue("panel/dsp-fade", 120);
         audio.control("manual-pause");
@@ -534,7 +539,7 @@ class AudioPlayerRegression {
         ok &= check(waitFor([&] { return audio.pcm.position() >= 1900 || audio.pcm.failed(); }) &&
                         !audio.pcm.failed(),
                     "Seek and policy reopen produce PCM at the new position");
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) && RHINE_DSP
         if (requested) {
             ok &= check(audio.diagnosticState()["dspPreampDb"].toInt() == -6,
                         "Device recovery and seek preserve the loaded track's DSP configuration");
@@ -585,12 +590,29 @@ int main(int argc, char **argv) {
         return 1;
     }
 #endif
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) && RHINE_DSP
     if (!windowsDspChecks()) {
         return 1;
     }
 #endif
     bool ok = policyChecks();
+    const auto fallback = PlaybackCapabilities::qtBackend("native");
+    ok &= check(!fallback.qtPcmOutput && !fallback.automaticTransition && !fallback.exclusiveOutput,
+                "A non-FFmpeg Qt backend must not advertise PCM controls");
+    ok &= check(PlaybackCapabilities::qtBackend({}).qtPcmOutput &&
+                    PlaybackCapabilities::qtBackend("ffmpeg").qtPcmOutput,
+                "Default Qt decoder and explicit FFmpeg must agree");
+    const auto playback = PlaybackCapabilities::configured();
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+    ok &= check(!playback.qtPcmOutput && playback.automaticTransition && !playback.exclusiveOutput,
+                "AVPlayer owns output and transition");
+#elif defined(Q_OS_WIN)
+    ok &= check(playback.qtPcmOutput && playback.automaticTransition && playback.exclusiveOutput,
+                "Windows FFmpeg output options");
+#else
+    ok &= check(playback.qtPcmOutput && !playback.automaticTransition && !playback.exclusiveOutput,
+                "Linux FFmpeg output options");
+#endif
     ok &= signalChecks();
     const auto path = fixture(directory.path());
     ok &= AudioPlayerRegression::production(path);
@@ -599,8 +621,10 @@ int main(int argc, char **argv) {
     ok &= AudioPlayerRegression::spatialStreaming(path);
 #endif
 #ifdef Q_OS_WIN
+#if RHINE_DSP
     AppStorage::settings().setValue("panel/dsp-gain", -6);
     ok &= AudioPlayerRegression::production(fixture(directory.path()));
+#endif
     AppStorage::settings().setValue("panel/audio-exclusive", "on");
     ok &= AudioPlayerRegression::production(fixture(directory.path()));
 #endif

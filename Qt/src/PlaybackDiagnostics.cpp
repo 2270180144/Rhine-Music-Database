@@ -88,7 +88,7 @@ QJsonObject PlaybackDiagnostics::numericFields(const QJsonObject &values) {
                             "sourceSampleRateHz",
                             "sourceChannels",
                             "sourceCodecFourCC",
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if RHINE_DSP
                             "outputSystemIntegerBits",
                             "dspRequested",
                             "dspRateHz",

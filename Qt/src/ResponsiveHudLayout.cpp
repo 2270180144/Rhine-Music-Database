@@ -1,4 +1,5 @@
 #include "ResponsiveHudLayout.h"
+#include "PlaybackCapabilities.h"
 #include "GlassPlayerBar.h"
 #include "MusicData.h"
 #include <algorithm>
@@ -519,6 +520,9 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
 
     QStringList routesNav, titles;
     for (const auto &tab : hudGlassTabs) {
+        if (QLatin1String(tab.route) == "tuning" && !PlaybackCapabilities::tuningAvailable()) {
+            continue;
+        }
         routesNav.append(QString::fromLatin1(tab.route));
         titles.append(QString::fromUtf8(tab.title));
     }

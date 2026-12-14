@@ -61,6 +61,7 @@ struct Drawing {
 constexpr double RowHeight = 96;
 constexpr double HeaderHeight = 44;
 constexpr double FooterHeight = 28;
+double sleepTimerAnchorOffset(bool musicVideo);
 void appendPlayButton(QJsonArray &commands, const State &state, QPointF center, double size,
                       const QJsonArray &ink, const QJsonArray &paper);
 void appendFavoriteIcon(QJsonArray &commands, QPointF center, bool liked, const QJsonArray &color);

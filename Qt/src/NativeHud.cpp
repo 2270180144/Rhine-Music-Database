@@ -1,4 +1,5 @@
 #include "NativeHud.h"
+#include "PlaybackCapabilities.h"
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
 #endif
@@ -481,8 +482,7 @@ QRectF NativeHud::modalBounds(double width) const {
     if (modal == "sleep-timer") {
         constexpr double menuWidth = 356.;
         constexpr double menuHeight = 338.;
-        const double lyricsX = width - (PlatformFeatures::MusicVideo ? 490. : 470.);
-        const double anchorX = lyricsX - 58.;
+        const double anchorX = width - PlayerBar::sleepTimerAnchorOffset(PlatformFeatures::MusicVideo);
         const double left = std::clamp(anchorX - menuWidth / 2., 24., std::max(24., width - menuWidth - 24.));
         const double top = std::max(24., desktopPlayerTop() - 16. - menuHeight);
         return {left, top, menuWidth, menuHeight};
@@ -1595,11 +1595,15 @@ void NativeHud::navigation(double width) {
     }
     items.append(
         {"saved", local ? "本地曲库" : (m_music->isSiren() ? "塞壬曲库" : "我的音乐"), ToolbarIcons::books});
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
-    items.append({"tuning", "声学调音", ToolbarIcons::waveform});
-#endif
+    if (PlaybackCapabilities::tuningAvailable()) {
+        items.append({"tuning", "声学调音", ToolbarIcons::waveform});
+    }
     items.append({"search", "音乐检索", ToolbarIcons::search, true});
-    const bool update = m_host->updater.available();
+#if RHINE_UPDATER
+    const bool update = m_updater.available();
+#else
+    constexpr bool update = false;
+#endif
     items.append({"settings", update ? "设置 · 更新" : "设置", ToolbarIcons::settings, true});
 
     // 按内容确定宽度，右侧贴齐资料区边距。图标按钮与文字按钮共享同一条中心线。

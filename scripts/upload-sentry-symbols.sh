@@ -31,7 +31,7 @@ case "${RUNNER_OS}:${1:-}" in
         dsymutil "$service" -o "$scratch/RhinePlaybackService.dSYM"
         binaries=("$application" "$service")
         debug_files=(
-            "output/crash-symbol-archives/RhineMusicDatabase.dSYM/Contents/Resources/DWARF/RhineMusicDatabase"
+            "$build/crash-symbol-archives/RhineMusicDatabase.dSYM/Contents/Resources/DWARF/RhineMusicDatabase"
             "$scratch/RhinePlaybackService.dSYM/Contents/Resources/DWARF/RhinePlaybackService"
         )
         ;;

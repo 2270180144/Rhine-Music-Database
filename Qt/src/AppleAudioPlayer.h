@@ -30,7 +30,9 @@ class AppleAudioPlayer {
     void seek(qint64 positionMs);
     void setPaused(bool paused);
     void setVolume(float volume);
+#if RHINE_DSP
     void updateDsp(const RhineDspConfig *config);
+#endif
     static TransitionOutput transitionOutput();
     bool preroll();
     bool isPrerolled() const;

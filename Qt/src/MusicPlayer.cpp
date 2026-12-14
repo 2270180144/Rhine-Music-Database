@@ -32,25 +32,6 @@ bool isTrialPlayback(const QJsonObject &audio) {
            (freeTrial.isString() && !freeTrial.toString().isEmpty() && freeTrial.toString() != "null") ||
            (freeTrial.isBool() && freeTrial.toBool()) || (freeTrial.isDouble() && freeTrial.toDouble() != 0);
 }
-
-RhineSentry::PlaybackFailure makePlaybackFailure(RhineSentry::PlaybackFailureStage stage,
-                                                 const QString &code) {
-    RhineSentry::PlaybackFailure failure;
-    failure.stage = stage;
-    failure.code = code;
-    return failure;
-}
-
-QString providerFailureCode(const QJsonObject &failure) {
-    for (const auto &key : {"errorKey", "failureReason", "upstreamErrorKey"}) {
-        const auto rawCode = failure.value(QLatin1String(key)).toString();
-        const auto code = RhineSentry::sanitizedPlaybackFailureCode(rawCode);
-        if (code != "unknown") {
-            return code;
-        }
-    }
-    return QStringLiteral("provider_request_failed");
-}
 }
 
 /** 本地音质近似分级 */
@@ -329,8 +310,10 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
     if (remoteCommand("play", arguments)) {
         return;
     }
+#if RHINE_SENTRY
     m_playAttemptId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_playAttemptClock.restart();
+#endif
     if (track["kind"] != "song" || (m_api->provider == "local" && track["provider"] != "local") ||
         (m_api->provider != "local" && track["provider"] == "local")) {
         return;
@@ -404,9 +387,7 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
         const QUrl source(track["url"].toString());
         if (m_api->provider != "local" || !source.isLocalFile() ||
             !QFileInfo(source.toLocalFile()).isReadable()) {
-            fail(QStringLiteral("本地文件无法访问，请检查文件位置或重新扫描"),
-                 makePlaybackFailure(RhineSentry::PlaybackFailureStage::LocalFileAccess,
-                                     QStringLiteral("local_file_unreadable")));
+            fail(QStringLiteral("本地文件无法访问，请检查文件位置或重新扫描"), FailureReason::LocalAccess);
             return;
         }
     }
@@ -450,18 +431,14 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
         const auto url = QUrl(track["url"].toString());
         if (!alreadyPlaying && (m_api->provider != "local" || !url.isLocalFile() ||
                                 !QFileInfo(url.toLocalFile()).isReadable())) {
-            fail(QStringLiteral("本地文件无法访问，请检查文件位置或重新扫描"),
-                 makePlaybackFailure(RhineSentry::PlaybackFailureStage::LocalFileAccess,
-                                     QStringLiteral("local_file_unreadable")));
+            fail(QStringLiteral("本地文件无法访问，请检查文件位置或重新扫描"), FailureReason::LocalAccess);
             return;
         }
         m_host->mediaMetadata(track["title"].toString(), track["artist"].toString(),
                               track["album"].toString(), track["cover"].toString());
         if (!alreadyPlaying && !m_host->mediaLoad(url.toString(), false, m_resumePosition.value_or(0),
                                                   m_resumePosition && m_resumePaused)) {
-            fail(QStringLiteral("本地音频无法加载"),
-                 makePlaybackFailure(RhineSentry::PlaybackFailureStage::MediaLoad,
-                                     QStringLiteral("local_media_load_failed")));
+            fail(QStringLiteral("本地音频无法加载"), FailureReason::LocalLoad);
             return;
         }
         m_resumePosition.reset();
@@ -554,18 +531,14 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
                         }
                     }
                 }
-                auto failure = makePlaybackFailure(RhineSentry::PlaybackFailureStage::ProviderRequest,
-                                                   providerFailureCode(result.failure));
-                failure.recoverable = result.failure.value(QStringLiteral("retryable")).toBool();
-                if (shouldRecoverProviderFailure(failure.recoverable,
+                if (shouldRecoverProviderFailure(result.failure["retryable"].toBool(),
                                                  result.failure["authExpired"].toBool(),
                                                  m_host->offline, current, m_recoveryAttempts) &&
                     tryRecoverPlayback(m_resumePosition.value_or(0), !m_resumePaused,
                                        result.failure.value(QStringLiteral("retryAfterMs")).toInt())) {
                     return;
                 }
-                failure.details = result.failure;
-                fail(result.error, failure);
+                fail(result.error, FailureReason::Provider, result.failure);
                 return;
             }
             const auto audio = result.value.toObject();
@@ -578,9 +551,7 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
                         }
                     }
                 }
-                fail(QStringLiteral("此歌曲暂无可用音源，请检查登录和歌曲权限"),
-                     makePlaybackFailure(RhineSentry::PlaybackFailureStage::MissingSource,
-                                         QStringLiteral("provider_source_missing")));
+                fail(QStringLiteral("此歌曲暂无可用音源，请检查登录和歌曲权限"), FailureReason::MissingSource);
                 return;
             }
             const bool isTrial = previewRequested || isTrialPlayback(audio);
@@ -604,9 +575,7 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
             }
             if (!m_host->mediaLoadWithCache(url, alternative, m_resumePosition.value_or(0),
                                             m_resumePosition && m_resumePaused, std::move(options))) {
-                fail(QStringLiteral("音频地址不可用"),
-                     makePlaybackFailure(RhineSentry::PlaybackFailureStage::MediaLoad,
-                                         QStringLiteral("online_media_load_failed")));
+                fail(QStringLiteral("音频地址不可用"), FailureReason::OnlineLoad);
                 return;
             }
             finishOnlinePlayback(track, audio, reload);
@@ -663,22 +632,14 @@ void MusicPlayer::finishOnlinePlayback(const QJsonObject &track, const QJsonObje
     emit changed();
 }
 
-void MusicPlayer::fail(QString error, RhineSentry::PlaybackFailure failure) {
-    failure.localSource = failure.localSource || current.value(QStringLiteral("provider")) == "local";
-    failure.trial = failure.trial || trial || previewRequested;
-    failure.recoveryAttempt = std::max(failure.recoveryAttempt, m_recoveryAttempts);
-    if (m_playAttemptClock.isValid()) {
-        failure.attemptElapsedMs = m_playAttemptClock.elapsed();
-    }
-    if (!m_playAttemptId.isEmpty()) {
-        failure.details.insert(QStringLiteral("attemptId"), m_playAttemptId);
-    }
+void MusicPlayer::fail(QString error, FailureReason reason, const QJsonObject &details) {
 #if RHINE_SENTRY
     if (!failed && !m_host->playbackConnection()) {
-        RhineSentry::playbackFailure(failure);
+        reportFailure(reason, details);
     }
 #else
-    Q_UNUSED(failure)
+    Q_UNUSED(reason)
+    Q_UNUSED(details)
 #endif
     if (!m_restoringSession && m_recoveryAttempts == 0) {
         m_resumePosition.reset();
@@ -1001,21 +962,7 @@ void MusicPlayer::tick(double time, bool force) {
                                state["retryAfterMs"].toInt())) {
             return;
         }
-        const auto backendFailureCategory = state.value(QStringLiteral("backendFailureCategory")).toInt();
-        auto failure =
-            makePlaybackFailure(RhineSentry::playbackFailureStageForBackendCategory(backendFailureCategory),
-                                RhineSentry::playbackFailureCodeForBackendCategory(backendFailureCategory));
-        failure.recoverable = state.value(QStringLiteral("recoverable")).toBool();
-        failure.details = QJsonObject{
-            {QStringLiteral("recoverable"), state.value(QStringLiteral("recoverable")).toBool()},
-            {QStringLiteral("errorCode"), state.value(QStringLiteral("errorCode")).toInt()},
-            {QStringLiteral("backendFailureCategory"), backendFailureCategory},
-            {QStringLiteral("reportedHttpStatus"), state.value(QStringLiteral("reportedHttpStatus")).toInt()},
-            {QStringLiteral("mediaStatus"), state.value(QStringLiteral("mediaStatus")).toInt()},
-            {QStringLiteral("sourceKind"),
-             RhineSentry::playbackSourceKindName(state.value(QStringLiteral("sourceKind")).toInt())},
-        };
-        fail(playbackError, failure);
+        fail(playbackError, FailureReason::Backend);
     } else if (state != previous) {
         emit changed();
     }
@@ -1076,7 +1023,7 @@ void MusicPlayer::setPaused(bool paused, bool manual, bool toggleIntent) {
     if (!paused && !current.isEmpty()) {
         emit playbackStarting();
     }
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if RHINE_DSP
     if (manual) {
         m_host->mediaControl(paused ? "manual-pause" : "manual-resume", toggleIntent ? 1 : 0);
         return;

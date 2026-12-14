@@ -1,8 +1,9 @@
 #include "SettingsSchema.h"
+#include "PlaybackCapabilities.h"
 #include "ArchiveKeyboard.h"
 #include "GraphicsBackend.h"
 #include "Host.h"
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if RHINE_DSP
 #include "DspSettings.h"
 #endif
 #include "MusicLibrary.h"
@@ -712,23 +713,24 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultValue = Off,
              .choices = onOffChoices(),
              .visible = desktopWindowVisible});
-#ifdef Q_OS_WIN
-        add({.id = "audio-exclusive",
-             .section = SectionId::Audio,
-             .kind = SettingKind::Choice,
-             .binding = {.kind = BindingKind::Preference,
-                         .preferenceKey = "audio-exclusive",
-                         .action = "audio-exclusive",
-                         .actionPrefix = "setting:audio-exclusive:"},
-             .storage = StorageType::OnOff,
-             .order = 140,
-             .titleEn = "WASAPI EXCLUSIVE AUDIO",
-             .titleZh = "音频独占输出",
-             .description = "独占默认音频设备，下次播放生效。",
-             .restartHint = QStringLiteral("下一次播放生效"),
-             .defaultValue = Off,
-             .choices = onOffChoices()});
-#endif
+        const auto playback = PlaybackCapabilities::configured();
+        if (playback.exclusiveOutput) {
+            add({.id = "audio-exclusive",
+                 .section = SectionId::Audio,
+                 .kind = SettingKind::Choice,
+                 .binding = {.kind = BindingKind::Preference,
+                             .preferenceKey = "audio-exclusive",
+                             .action = "audio-exclusive",
+                             .actionPrefix = "setting:audio-exclusive:"},
+                 .storage = StorageType::OnOff,
+                 .order = 140,
+                 .titleEn = "EXCLUSIVE AUDIO",
+                 .titleZh = "音频独占输出",
+                 .description = "独占系统默认音频设备，其他应用可能无法发声；设备不允许独占时请关闭此选项。",
+                 .restartHint = QStringLiteral("下一次播放生效"),
+                 .defaultValue = Off,
+                 .choices = onOffChoices()});
+        }
         add({.id = "quality",
              .section = SectionId::Audio,
              .kind = SettingKind::Choice,
@@ -740,25 +742,25 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultTarget = qualityDefault,
              .choicesFor = qualityChoices,
              .visible = qualityVisible});
-#if !defined(Q_OS_MACOS) && !defined(Q_OS_IOS)
-        add({.id = "audio-output-policy",
-             .section = SectionId::Audio,
-             .kind = SettingKind::Choice,
-             .binding = {.kind = BindingKind::Preference,
-                         .preferenceKey = "audio-output-policy",
-                         .action = "audio-output-policy",
-                         .actionPrefix = "setting:audio-output-policy:"},
-             .storage = StorageType::Enum,
-             .order = 120,
-             .titleEn = "AUDIO OUTPUT",
-             .titleZh = "输出格式",
-             .description = "跟随系统按当前输出设备的混音格式提交，通常转换最少、兼容性最好；保留源格式仅在设"
-                            "备直接支持时生效，否则自动回退。",
-             .defaultValue = "system",
-             .choices = {{"system", QStringLiteral("跟随系统（推荐）")},
-                         {"source", QStringLiteral("保留源格式")}}});
-#endif
-        if constexpr (PlatformFeatures::AutomaticTransition) {
+        if (playback.qtPcmOutput) {
+            add({.id = "audio-output-policy",
+                 .section = SectionId::Audio,
+                 .kind = SettingKind::Choice,
+                 .binding = {.kind = BindingKind::Preference,
+                             .preferenceKey = "audio-output-policy",
+                             .action = "audio-output-policy",
+                             .actionPrefix = "setting:audio-output-policy:"},
+                 .storage = StorageType::Enum,
+                 .order = 120,
+                 .titleEn = "AUDIO OUTPUT",
+                 .titleZh = "输出格式",
+                 .description = "跟随系统按当前输出设备的混音格式提交，通常转换最少、兼容性最好；保留源格式仅在设"
+                                "备直接支持时生效，否则自动回退。",
+                 .defaultValue = "system",
+                 .choices = {{"system", QStringLiteral("跟随系统（推荐）")},
+                             {"source", QStringLiteral("保留源格式")}}});
+        }
+        if (playback.automaticTransition) {
             add({.id = "apple-smart-transition",
                  .section = SectionId::Audio,
                  .kind = SettingKind::Choice,
@@ -788,131 +790,136 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultValue = Off,
              .choices = alternativeChoices(),
              .visible = alternativeVisible});
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
-        int dspOrder = 160;
-        const auto dspChoice = [&](const QString &key, const QString &title, const QString &zh,
-                                   const QString &description, QVector<SettingChoice> choices = {}) {
-            const bool toggle = choices.isEmpty();
-            add({.id = key,
-                 .section = SectionId::Audio,
-                 .kind = SettingKind::Choice,
-                 .binding = {.kind = BindingKind::Preference,
-                             .preferenceKey = key,
-                             .action = key,
-                             .actionPrefix = "setting:" + key + ":"},
-                 .storage = toggle ? StorageType::OnOff : StorageType::Enum,
-                 .order = dspOrder++,
-                 .titleEn = title,
-                 .titleZh = zh,
-                 .description = description,
-                 .showDescription = true,
-                 .restartHint = QStringLiteral("播放中自动应用"),
-                 .defaultValue = Off,
-                 .choices = toggle ? onOffChoices() : std::move(choices)});
-        };
-        QVector<SettingChoice> presets{{Off, "关闭"}, {"custom", "自定义"}};
-        for (const auto &p : DspSettings::presets)
-            presets.append(SettingChoice{p.key, p.name});
-        dspChoice("dsp-eq", "EQUALIZER", "均衡器", "突出低音或人声，也可逐段调整音色。", std::move(presets));
-        const auto dspGain = [&](const QString &key, const QString &title, const QString &zh,
-                                 const QString &description) {
-            add({.id = key,
-                 .section = SectionId::Audio,
-                 .kind = SettingKind::Stepper,
-                 .binding = {.kind = BindingKind::Preference, .preferenceKey = key,
-                             .actionPrefix = "setting:" + key + ":"},
-                 .storage = StorageType::Integer,
-                 .order = dspOrder++,
-                 .titleEn = title,
-                 .titleZh = zh,
-                 .description = description,
-                 .showDescription = true,
-                 .restartHint = QStringLiteral("播放中自动应用"),
-                 .defaultValue = "0",
-                 .minimum = key=="dsp-gain"?-24:-20,
-                 .maximum = key=="dsp-gain"?24:20,
-                 .step = 1,
-                 .label = [](const SettingsContext &, const SettingsValue &value) {
-                     return QString::number(value.integer) + " dB";
-                 }});
-        };
-        constexpr std::array bandDescriptions{"调整超低音的下潜感。",   "调整底鼓和贝斯的力度。",
-                                              "调整低音的饱满度。",     "调整人声和乐器的厚度。",
-                                              "调整中低频的温暖感。",   "调整人声的突出程度。",
-                                              "调整人声咬字的清晰度。", "调整吉他拨弦的锐利感。",
-                                              "调整齿音和镲片的亮度。", "调整高频的空气感。"};
-        static_assert(bandDescriptions.size() == DspSettings::frequencies.size());
-        for (size_t i = 0; i < bandDescriptions.size(); ++i) {
-            const int hz = DspSettings::frequencies[i];
-            dspGain(DspSettings::bandKey(hz), "EQ BAND", QString::number(hz) + " Hz", bandDescriptions[i]);
-        }
-        dspGain("dsp-gain", "PREAMP", "前级增益（正增益自动限幅）", "整体调高或调低音量。");
-        dspGain("dsp-low", "BASS", "低音", "调整低频的量感。");
-        dspGain("dsp-mid", "MID", "中音", "调整人声与乐器的厚度。");
-        dspGain("dsp-high", "TREBLE", "高音", "调整高频亮度。");
-        dspChoice("dsp-crossfeed", "CROSSFEED", "耳机串馈", "左右耳混入少量对侧声音，减轻左右分离感。");
-        dspChoice("dsp-space", "STEREO FX", "立体声音效", "拓宽左右声场，或加入房间混响。",
-                  {{Off, "关闭"}, {"wide", "加宽"}, {"room", "房间混响"}, {"fx", "自定义"}});
-        dspChoice("dsp-compressor", "COMPRESSOR", "动态压缩", "压低较响的片段，缩小强弱差距。");
-        dspChoice("dsp-limiter", "LIMITER", "限幅器", "抑制突发音量峰值，减少破音。");
-        dspChoice("dsp-432", "REFERENCE PITCH", "432 Hz 调音",
-                  "将速度降至 432/440，音高随之降低，退出比特完美直通。");
-        dspChoice("dsp-bypass", "BYPASS", "旁路处理", "保留设置，暂停全部软件音效。");
-        add({.id = "dsp-fade",
-             .section = SectionId::Audio,
-             .kind = SettingKind::Stepper,
-             .binding = {.kind = BindingKind::Preference,
-                         .preferenceKey = "dsp-fade",
-                         .actionPrefix = "setting:dsp-fade:"},
-             .storage = StorageType::Integer,
-             .order = dspOrder++,
-             .titleEn = "FADE",
-             .titleZh = "淡入淡出时长",
-             .description = "调整手动暂停和恢复播放的过渡时长。",
-             .showDescription = true,
-             .restartHint = "下次手动暂停或恢复时生效",
-             .defaultValue = "240",
-             .minimum = 0,
-             .maximum = 1000,
-             .step = 25});
-        dspChoice("dsp-convolver", "CONVOLVER", "启用卷积", "用导入的脉冲响应模拟空间声学特性。");
-        add({.id = "dsp-ir-mix",
-             .section = SectionId::Audio,
-             .kind = SettingKind::Stepper,
-             .binding = {.kind = BindingKind::Preference,
-                         .preferenceKey = "dsp-ir-mix",
-                         .actionPrefix = "setting:dsp-ir-mix:"},
-             .storage = StorageType::Integer,
-             .order = dspOrder++,
-             .titleEn = "IR MIX",
-             .titleZh = "卷积混合",
-             .description = "改变脉冲响应与原声的比例。",
-             .showDescription = true,
-             .restartHint = "播放中自动应用",
-             .defaultValue = "1000",
-             .minimum = 0,
-             .maximum = 1000,
-             .step = 25});
-        dspChoice("dsp-protect", "ANTI-CLIPPING", "防止削波", "强制开启限幅器，抑制输出峰值。");
-        for (const auto &p : DspSettings::parameters) {
-            const QString key = p.key;
-            add({.id = key,
+#if RHINE_DSP
+        if (playback.dsp) {
+            int dspOrder = 160;
+            const auto dspChoice = [&](const QString &key, const QString &title, const QString &zh,
+                                       const QString &description, QVector<SettingChoice> choices = {}) {
+                const bool toggle = choices.isEmpty();
+                add({.id = key,
+                     .section = SectionId::Audio,
+                     .kind = SettingKind::Choice,
+                     .binding = {.kind = BindingKind::Preference,
+                                 .preferenceKey = key,
+                                 .action = key,
+                                 .actionPrefix = "setting:" + key + ":"},
+                     .storage = toggle ? StorageType::OnOff : StorageType::Enum,
+                     .order = dspOrder++,
+                     .titleEn = title,
+                     .titleZh = zh,
+                     .description = description,
+                     .showDescription = true,
+                     .restartHint = QStringLiteral("播放中自动应用"),
+                     .defaultValue = Off,
+                     .choices = toggle ? onOffChoices() : std::move(choices)});
+            };
+            QVector<SettingChoice> presets{{Off, "关闭"}, {"custom", "自定义"}};
+            for (const auto &p : DspSettings::presets)
+                presets.append(SettingChoice{p.key, p.name});
+            dspChoice("dsp-eq", "EQUALIZER", "均衡器", "突出低音或人声，也可逐段调整音色。",
+                      std::move(presets));
+            const auto dspGain = [&](const QString &key, const QString &title, const QString &zh,
+                                     const QString &description) {
+                add({.id = key,
+                     .section = SectionId::Audio,
+                     .kind = SettingKind::Stepper,
+                     .binding = {.kind = BindingKind::Preference,
+                                 .preferenceKey = key,
+                                 .actionPrefix = "setting:" + key + ":"},
+                     .storage = StorageType::Integer,
+                     .order = dspOrder++,
+                     .titleEn = title,
+                     .titleZh = zh,
+                     .description = description,
+                     .showDescription = true,
+                     .restartHint = QStringLiteral("播放中自动应用"),
+                     .defaultValue = "0",
+                     .minimum = key == "dsp-gain" ? -24 : -20,
+                     .maximum = key == "dsp-gain" ? 24 : 20,
+                     .step = 1,
+                     .label = [](const SettingsContext &, const SettingsValue &value) {
+                         return QString::number(value.integer) + " dB";
+                     }});
+            };
+            constexpr std::array bandDescriptions{"调整超低音的下潜感。",   "调整底鼓和贝斯的力度。",
+                                                  "调整低音的饱满度。",     "调整人声和乐器的厚度。",
+                                                  "调整中低频的温暖感。",   "调整人声的突出程度。",
+                                                  "调整人声咬字的清晰度。", "调整吉他拨弦的锐利感。",
+                                                  "调整齿音和镲片的亮度。", "调整高频的空气感。"};
+            static_assert(bandDescriptions.size() == DspSettings::frequencies.size());
+            for (size_t i = 0; i < bandDescriptions.size(); ++i) {
+                const int hz = DspSettings::frequencies[i];
+                dspGain(DspSettings::bandKey(hz), "EQ BAND", QString::number(hz) + " Hz",
+                        bandDescriptions[i]);
+            }
+            dspGain("dsp-gain", "PREAMP", "前级增益（正增益自动限幅）", "整体调高或调低音量。");
+            dspGain("dsp-low", "BASS", "低音", "调整低频的量感。");
+            dspGain("dsp-mid", "MID", "中音", "调整人声与乐器的厚度。");
+            dspGain("dsp-high", "TREBLE", "高音", "调整高频亮度。");
+            dspChoice("dsp-crossfeed", "CROSSFEED", "耳机串馈", "左右耳混入少量对侧声音，减轻左右分离感。");
+            dspChoice("dsp-space", "STEREO FX", "立体声音效", "拓宽左右声场，或加入房间混响。",
+                      {{Off, "关闭"}, {"wide", "加宽"}, {"room", "房间混响"}, {"fx", "自定义"}});
+            dspChoice("dsp-compressor", "COMPRESSOR", "动态压缩", "压低较响的片段，缩小强弱差距。");
+            dspChoice("dsp-limiter", "LIMITER", "限幅器", "抑制突发音量峰值，减少破音。");
+            dspChoice("dsp-432", "REFERENCE PITCH", "432 Hz 调音",
+                      "将速度降至 432/440，音高随之降低，退出比特完美直通。");
+            dspChoice("dsp-bypass", "BYPASS", "旁路处理", "保留设置，暂停全部软件音效。");
+            add({.id = "dsp-fade",
                  .section = SectionId::Audio,
                  .kind = SettingKind::Stepper,
                  .binding = {.kind = BindingKind::Preference,
-                             .preferenceKey = key,
-                             .actionPrefix = "setting:" + key + ":"},
+                             .preferenceKey = "dsp-fade",
+                             .actionPrefix = "setting:dsp-fade:"},
                  .storage = StorageType::Integer,
                  .order = dspOrder++,
-                 .titleEn = key.mid(4).toUpper(),
-                 .titleZh = p.title,
-                 .description = p.description,
+                 .titleEn = "FADE",
+                 .titleZh = "淡入淡出时长",
+                 .description = "调整手动暂停和恢复播放的过渡时长。",
                  .showDescription = true,
-                 .restartHint = QStringLiteral("播放中自动应用"),
-                 .defaultValue = QString::number(p.initial),
-                 .minimum = p.minimum,
-                 .maximum = p.maximum,
-                 .step = p.step});
+                 .restartHint = "下次手动暂停或恢复时生效",
+                 .defaultValue = "240",
+                 .minimum = 0,
+                 .maximum = 1000,
+                 .step = 25});
+            dspChoice("dsp-convolver", "CONVOLVER", "启用卷积", "用导入的脉冲响应模拟空间声学特性。");
+            add({.id = "dsp-ir-mix",
+                 .section = SectionId::Audio,
+                 .kind = SettingKind::Stepper,
+                 .binding = {.kind = BindingKind::Preference,
+                             .preferenceKey = "dsp-ir-mix",
+                             .actionPrefix = "setting:dsp-ir-mix:"},
+                 .storage = StorageType::Integer,
+                 .order = dspOrder++,
+                 .titleEn = "IR MIX",
+                 .titleZh = "卷积混合",
+                 .description = "改变脉冲响应与原声的比例。",
+                 .showDescription = true,
+                 .restartHint = "播放中自动应用",
+                 .defaultValue = "1000",
+                 .minimum = 0,
+                 .maximum = 1000,
+                 .step = 25});
+            dspChoice("dsp-protect", "ANTI-CLIPPING", "防止削波", "强制开启限幅器，抑制输出峰值。");
+            for (const auto &p : DspSettings::parameters) {
+                const QString key = p.key;
+                add({.id = key,
+                     .section = SectionId::Audio,
+                     .kind = SettingKind::Stepper,
+                     .binding = {.kind = BindingKind::Preference,
+                                 .preferenceKey = key,
+                                 .actionPrefix = "setting:" + key + ":"},
+                     .storage = StorageType::Integer,
+                     .order = dspOrder++,
+                     .titleEn = key.mid(4).toUpper(),
+                     .titleZh = p.title,
+                     .description = p.description,
+                     .showDescription = true,
+                     .restartHint = QStringLiteral("播放中自动应用"),
+                     .defaultValue = QString::number(p.initial),
+                     .minimum = p.minimum,
+                     .maximum = p.maximum,
+                     .step = p.step});
+            }
         }
 #endif
         add({.id = "official-player",
@@ -1430,7 +1437,9 @@ const QVector<SettingsSection> &sections() {
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 120, alwaysVisible},
 #endif
         {SectionId::Footer, 9, 90, "CONFIG", "配置管理", "defaults", 84, alwaysVisible},
+#if RHINE_UPDATER
         {SectionId::Update, 10, 100, "SOFTWARE UPDATE", "软件更新", "update", 220, alwaysVisible},
+#endif
         {SectionId::Project, 11, 110, "PROJECT", "项目与开源参考", {}, 0, alwaysVisible}};
     return values;
 }
@@ -1618,7 +1627,7 @@ SettingsValue read(const SettingDescriptor &descriptor, const SettingsContext &c
     case BindingKind::CustomSection:
         return value;
     }
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if RHINE_DSP
     if (context.host && descriptor.id.startsWith("dsp-band-")) {
         if (const auto *preset = DspSettings::preset(context.host->preference("dsp-eq"))) {
             for (size_t i = 0; i < DspSettings::frequencies.size(); ++i) {

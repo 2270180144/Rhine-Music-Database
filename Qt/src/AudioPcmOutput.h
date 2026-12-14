@@ -2,7 +2,7 @@
 #include "AudioOutputFormat.h"
 #include "AudioResampler.h"
 #include "WindowsAudioOutput.h"
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) && RHINE_DSP
 #include "../audio-dsp/RhineDsp.h"
 #include <optional>
 class WindowsDsp;
@@ -28,7 +28,7 @@ class AudioPcmOutput {
     void setVolume(float volume);
     qint64 position() const;
     QJsonObject snapshot() const;
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) && RHINE_DSP
     void updateDsp(const RhineDspConfig *config);
     void setDsp(const std::optional<RhineDspConfig> &config) {
         dspConfig = config;
@@ -73,8 +73,10 @@ class AudioPcmOutput {
         bool tuned;
     };
     QList<SpeedChange> speedChanges;
+#if RHINE_DSP
     std::optional<RhineDspConfig> dspConfig;
     std::unique_ptr<WindowsDsp> dsp;
+#endif
     std::unique_ptr<WindowsAudioOutput> native;
     int wasapiError = 0;
     quint64 nativeSubmittedFrames = 0;

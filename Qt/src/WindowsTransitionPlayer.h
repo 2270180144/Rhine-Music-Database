@@ -40,7 +40,9 @@ class WindowsTransitionPlayer {
     void seek(qint64 sourceMs);
     void setPaused(bool paused);
     void setVolume(float volume);
+#if RHINE_DSP
     void updateDsp(const RhineDspConfig *config);
+#endif
     void setOutputPolicy(AudioOutputFormat::Policy policy);
     void enableDiagnostics(bool enabled);
     void enableSpectrum(bool enabled);

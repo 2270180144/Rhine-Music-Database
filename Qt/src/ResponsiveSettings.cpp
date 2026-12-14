@@ -342,12 +342,14 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
     const QRectF viewport{Left, contentTop, Width, viewportHeight};
     const QRectF visualViewport{Left, contentTop, Width, std::max(0., c.contentBottom - contentTop)};
     c.field("settingsScroll", {0., contentTop, 393., viewportHeight});
+#if RHINE_DSP
     if (!page.tuningTab.isEmpty()) {
         c.beginContent(contentTop);
         m_settingsMaximum = AcousticTuning::paint(c, page.model, viewport, page.tuningTab, page.focus, page.target, touchSize);
         c.endContent();
         return;
     }
+#endif
     const double indexHeight = AudioFaceHeight + 6. + CategoryPairHeight + IndexGap + 3 * categoryHeight;
     const double indexInset = std::clamp((viewportHeight - indexHeight) * .16, 0., 34.);
     QVector<SettingsSectionLayout> sections;

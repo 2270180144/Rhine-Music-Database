@@ -1,0 +1,2 @@
+# iPhone 和 iPad 共用 Metal 渲染路径。
+set(RHINE_PLATFORM_FEATURES DSP UPDATER SENTRY SQL_CACHE)

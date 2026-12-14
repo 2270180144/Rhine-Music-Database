@@ -1,5 +1,5 @@
 #include "AudioPcmOutput.h"
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) && RHINE_DSP
 #include "WindowsDsp.h"
 #endif
 #include <algorithm>
@@ -39,7 +39,9 @@ void AudioPcmOutput::reset(const QAudioDevice &next, AudioOutputFormat::Policy n
     sink.reset();
 #ifdef Q_OS_WIN
     speedChanges.clear();
+#if RHINE_DSP
     dsp.reset();
+#endif
     native.reset();
     wasapiError = 0;
     nativeSubmittedFrames = 0;
@@ -63,7 +65,7 @@ void AudioPcmOutput::reset(const QAudioDevice &next, AudioOutputFormat::Policy n
     input = submitted = {};
 }
 
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) && RHINE_DSP
 void AudioPcmOutput::updateDsp(const RhineDspConfig *config) {
     // 已入队的数据保持原有时钟。只在输入类型改变时切换重采样器。
     const bool tuned = config && config->tuning432;
@@ -132,6 +134,7 @@ bool AudioPcmOutput::open(const QAudioFormat &source) {
         return false;
     }
     submitted = native->format();
+#if RHINE_DSP
     if (dspConfig && dspConfig->hasEffects()) {
         dsp = std::make_unique<WindowsDsp>(*dspConfig);
         if (!dsp->prepare(source)) {
@@ -141,9 +144,10 @@ bool AudioPcmOutput::open(const QAudioFormat &source) {
         resamplerInput = dsp->format();
     }
 #endif
+#endif
     resampler = std::make_unique<AudioResampler>();
     bool tuned = false;
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) && RHINE_DSP
     tuned = dspConfig && dspConfig->tuning432;
     if (tuned) {
         speedChanges.append(SpeedChange{0, true});
@@ -226,7 +230,7 @@ bool AudioPcmOutput::push(const QAudioBuffer &buffer) {
         fail(4);
         return false;
     }
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) && RHINE_DSP
     if (dsp && !dsp->process(accepted)) {
         fail(2);
         return false;
@@ -535,7 +539,7 @@ QJsonObject AudioPcmOutput::snapshot() const {
         {"outputBackend", 1}
 #endif
     };
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) && RHINE_DSP
     appendDspStats(values, open && dsp ? &dsp->stats : nullptr);
     values["dspRequested"] = dspConfig && dspConfig->hasEffects();
     values["dsp432"] = dspConfig && dspConfig->tuning432;

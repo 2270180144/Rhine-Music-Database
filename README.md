@@ -1,12 +1,14 @@
 # RHINE MUSIC DATABASE
 
-[Flutter repo](https://github.com/Rhine-Music-Database/Rhine-Music-Database-Flutter)
+**简体中文** · [English](README.en.md)
 
 **基于莱茵生命终端的音乐面板**
 
 本项目是对《明日方舟》特别映像「莱茵生命：访问」终端界面的非官方复刻。
 
 界面使用 **Qt 6 / QML / C++** 构建，支持 macOS、Windows、 Linux 和 iOS / iPadOS。
+
+Android 仓库地址：[Flutter repo](https://github.com/Rhine-Music-Database/Rhine-Music-Database-Flutter)
 
 Rhine Music Database 提供插件化多来源检索、账号登录、播放、同步歌词、本地音乐与关联 MV。
 
@@ -16,44 +18,54 @@ Rhine Music Database 提供插件化多来源检索、账号登录、播放、�
 
 [界面预览](#界面预览) · [快速开始](#快速开始) · [功能列表](#功能列表)· [图形后端与渲染能力](#图形后端与渲染能力) · [从源码构建](#从源码构建)
 
-![面板总览](Assets/previews/panel.png)
+![面板总览](Assets/previews/panel.webp)
 
 ## 界面预览
 
 <table>
   <tr>
-    <td width="50%"><img src="Assets/previews/detail.png" alt="歌曲详情" /></td>
-    <td width="50%"><img src="Assets/previews/lyrics.png" alt="同步歌词" /></td>
+    <td width="50%"><img src="Assets/previews/detail.webp" alt="歌曲详情" /></td>
+    <td width="50%"><img src="Assets/previews/lyrics.webp" alt="同步歌词" /></td>
   </tr>
   <tr>
     <td align="center"><strong>歌曲详情</strong></td>
-    <td align="center"><strong>同步歌词</strong></td>
+    <td align="center"><strong>歌词页面</strong></td>
   </tr>
   <tr>
-    <td width="50%"><img src="Assets/previews/discover.png" alt="探索" /></td>
-    <td width="50%"><img src="Assets/previews/list.png" alt="歌手页与曲目列表" /></td>
+    <td width="50%"><img src="Assets/previews/discover.webp" alt="探索" /></td>
+    <td width="50%"><img src="Assets/previews/list.webp" alt="歌手页与曲目列表" /></td>
   </tr>
   <tr>
     <td align="center"><strong>探索</strong></td>
     <td align="center"><strong>歌手页与曲目列表</strong></td>
   </tr>
   <tr>
-    <td width="50%"><img src="Assets/previews/tabmode_dark.png" alt="Tab Mode（暗色）" /></td>
-    <td width="50%"><img src="Assets/previews/detail_dark.png" alt="歌曲详情（暗色）" /></td>
+    <td width="50%"><img src="Assets/previews/select.webp" alt="选择界面" /></td>
+    <td width="50%"><img src="Assets/previews/settings.webp" alt="面板设置" /></td>
   </tr>
   <tr>
-    <td align="center"><strong>Tab Mode（暗色）</strong></td>
-    <td align="center"><strong>歌曲详情（暗色）</strong></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="Assets/previews/queue.png" alt="播放队列" /></td>
-    <td width="50%"><img src="Assets/previews/settings.png" alt="面板设置" /></td>
-  </tr>
-  <tr>
-    <td align="center"><strong>播放队列</strong></td>
+    <td align="center"><strong>歌单选择</strong></td>
     <td align="center"><strong>面板设置</strong></td>
   </tr>
+  <tr>
+    <td width="50%"><img src="Assets/previews/panel_glass.webp" alt="控制面板（透明主题）" /></td>
+    <td width="50%"><img src="Assets/previews/select_glass.webp" alt="选择界面（透明主题）" /></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>资料库（透明主题）</strong></td>
+    <td align="center"><strong>歌单选择（透明主题）</strong></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="Assets/previews/detail_glass.webp" alt="歌曲详情（透明主题）" /></td>
+    <td width="50%"><img src="Assets/previews/lyrics_glass.webp" alt="歌词页面（透明主题）" /></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>歌曲详情（透明主题）</strong></td>
+    <td align="center"><strong>歌词页面（透明主题）</strong></td>
+  </tr>
 </table>
+
+
 
 ## 快速开始
 
@@ -200,7 +212,7 @@ npm run share
 
 Android（Flutter）版本已拆分至独立仓库维护，本仓库仅维护基于 Qt / C++ 的 Windows、macOS、Linux 与 iOS / iPadOS 版本。
 
-iOS / iPadOS 构建需要对应的 Qt kit、Xcode 及平台工具链。部分功能（如 FSR3）依赖完整子模块，缺失时可能被跳过或导致构建失败。
+iOS / iPadOS 构建需要对应的 Qt kit、Xcode 及平台工具链。Windows 和 Linux 上的 FSR3 依赖相应子模块。macOS 与 iOS 使用 Metal 路径，无需构建 FidelityFX SDK。
 
 
 **Nix-build命令:**
@@ -210,6 +222,30 @@ git clone --recurse-submodules https://github.com/Rhine-Music-Database/Rhine-Mus
 cd Rhine-Music-Database/
 nix-build --cores 6
 ```
+
+### 发行配置
+
+默认渠道为 `community`。沿用上面的依赖准备步骤，`npm run build` 和 `npm run build:ios` 默认保留各平台原有功能。以下为 POSIX shell 示例，直接运行 CMake 时使用同名 `-D` 参数。
+
+```sh
+RHINE_DISTRIBUTION=community RHINE_ENABLE_UPDATER=OFF RHINE_ENABLE_SENTRY=OFF npm run build
+npm test
+```
+
+[平台配置](cmake/platforms/) 和 [community 渠道](cmake/distributions/community.cmake) 共同决定可用功能。[公共开关](cmake/Features.cmake) 支持 `RHINE_ENABLE_UPDATER`、`RHINE_ENABLE_SENTRY`、`RHINE_ENABLE_DSP`、`RHINE_ENABLE_SQL_CACHE`、`RHINE_ENABLE_D3D12_BACKEND` 和 `RHINE_ENABLE_FIDELITYFX`。npm 每次重置未显式传入的选项。使用 `node --test scripts/test-distribution.cjs` 可快速验证配置规则。
+
+要并存两套桌面构建，先用默认构建准备资源，再在独立目录验证裁剪。以下以 macOS 为例。
+
+```sh
+cmake -S . -B output/trim -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_PREFIX_PATH="$HOME/Qt/6.12.0/macos" -DRHINE_PACKAGE_APP=OFF \
+    -DRHINE_ENABLE_UPDATER=OFF -DRHINE_ENABLE_SENTRY=OFF
+cmake --build output/trim
+ctest --test-dir output/trim --output-on-failure -R '^qt_(distribution_settings_regression|offline)$'
+node scripts/check-distribution.cjs output/trim output/trim/RhineMusicDatabase.app
+```
+
+`--plugins=core` 只选择预装内容，仍包含插件系统和 Node。商店渠道尚未启用。完整选择规则、模块依赖图与新增模块验收见[架构与发行配置](docs/ARCHITECTURE.md)。
 
 ### 调试
 
@@ -230,6 +266,8 @@ npm run preview   # QML 实时预览（需对应 Qt 工具）
 ```
 
 `npm test` 覆盖播放状态、账号隔离、输入法交互、窗口行为、依赖锁定及打包资源等核心功能，但**无法替代真实账号、在线音源及跨平台实机测试**。
+
+桌面构建后可单独运行 `ctest --test-dir output/qt-build --output-on-failure --no-tests=error -R "^qt_(provider_|plugin_)"`，检查来源注册与移除、账号隔离、市场解析、安装事务及登录后的初始化交互。完整的本地导入和升级回归见[插件系统](docs/插件系统.md)。
 
 项目使用 Qt RHI 私有接口，升级 Qt 后需重新编译并验证兼容性。
 

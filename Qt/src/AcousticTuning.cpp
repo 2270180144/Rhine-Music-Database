@@ -539,14 +539,14 @@ double paint(ResponsiveHudCanvas &c, SettingsCard::Model &model, QRectF view, co
             choice("dsp-432");
             y += 16;
             column();
-#ifdef Q_OS_WIN
-            section("OUT", "独占输出", "WASAPI", 96);
-            choice("audio-exclusive");
-            if (draw) {
-                c.text("其他应用可能无法发声", x + 16, y - 5, 12, inner, "regular", c.muted);
+            if (rows.contains("audio-exclusive")) {
+                section("OUT", "独占输出", "WASAPI", 96);
+                choice("audio-exclusive");
+                if (draw) {
+                    c.text("其他应用可能无法发声", x + 16, y - 5, 12, inner, "regular", c.muted);
+                }
+                y += 46;
             }
-            y += 46;
-#endif
             section("DF", "恢复调音默认值", "RESET", touch + 24);
             if (model.confirmTuningReset) {
                 button({x + 16, y + 10, inner * .45, touch}, "取消", "settings:tuning-cancel", false);

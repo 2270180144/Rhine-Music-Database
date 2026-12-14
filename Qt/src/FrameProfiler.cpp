@@ -1,6 +1,6 @@
 #include <QtGlobal>
 #include "FrameProfiler.h"
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if RHINE_DSP
 #include "DspDetails.h"
 #endif
 #include "AppleTransitionPlan.h"
@@ -938,7 +938,7 @@ void FrameProfiler::formatMetrics(bool withDetails) {
                         .arg(audio.value("durationMs").toLongLong())
                         .arg(audio.value("nativeBufferedMs").toLongLong())
                         .arg(audio.value("nativeErrorCode").toLongLong());
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+#if RHINE_DSP && (defined(Q_OS_MACOS) || defined(Q_OS_IOS))
         m_details +=
             dspDetails(audio, audio.value("outputSystemSampleFormat").toInt() == QAudioFormat::Float);
 #endif
@@ -1043,7 +1043,7 @@ void FrameProfiler::formatMetrics(bool withDetails) {
                 .arg(audio.value("outputUnderruns").toInt())
                 .arg(audio.value("outputError").toInt())
                 .arg(audio.value("outputRebuilds").toInt());
-#ifdef Q_OS_WIN
+#if RHINE_DSP && defined(Q_OS_WIN)
         if (wasapi || audio.value("dspRequested").toBool()) {
             m_details +=
                 dspDetails(audio, false, wasapi ? submittedFormat + QStringLiteral(" · WASAPI") : outputPath);

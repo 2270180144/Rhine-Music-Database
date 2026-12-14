@@ -1,4 +1,5 @@
 #include "ResponsiveHudCanvas.h"
+#include "PlaybackCapabilities.h"
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -488,10 +489,10 @@ void ResponsiveHudCanvas::header(QString title, bool back, bool libraryBack, boo
     if (!showSettings) {
         return;
     }
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
-    icon("equalizer", 297, 79);
-    hit({285, 66, 44, 44}, "tuning", "声学调音");
-#endif
+    if (PlaybackCapabilities::tuningAvailable()) {
+        icon("equalizer", 297, 79);
+        hit({285, 66, 44, 44}, "tuning", "声学调音");
+    }
     icon("settings", 341, 79);
     hit({329, 66, 44, 44}, "settings", "设置");
 }

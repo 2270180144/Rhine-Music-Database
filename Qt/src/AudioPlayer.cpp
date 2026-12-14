@@ -1,4 +1,5 @@
 #include "AudioPlayer.h"
+#include "PlaybackCapabilities.h"
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
 #endif
@@ -350,8 +351,7 @@ AudioPlayer::AudioPlayer(std::function<void()> changed, bool allowSmartPlayback)
         }
     };
     // 非 FFmpeg 后端没有 QAudioBufferOutput，保留原生 QAudioOutput 路径用于兼容性对照。
-    const auto mediaBackend = qEnvironmentVariable("QT_MEDIA_BACKEND");
-    pcmEnabled = mediaBackend.isEmpty() || mediaBackend == "ffmpeg";
+    pcmEnabled = PlaybackCapabilities::qtBackend(qEnvironmentVariable("QT_MEDIA_BACKEND")).qtPcmOutput;
     decodeClock.start();
     outputFormatClock.start();
     // 平台格式探测走独立线程，播放器与 PCM 泵所在线程不做任何设备枚举。
@@ -961,9 +961,11 @@ bool AudioPlayer::load(QString input, bool offline, bool alternative, QString pr
     mediaProvider = provider;
 #ifdef Q_OS_WIN
     useApplePlayback = allowWindowsTransitions && automaticTransitionsEnabled();
+#if RHINE_DSP
     if (!useApplePlayback) {
         pcm.setDsp(DspSettings::read(AppStorage::settings()));
     }
+#endif
     windowsProvider = provider;
     windowsAlternative = alternative;
 #endif
@@ -1038,6 +1040,7 @@ bool AudioPlayer::load(QString input, bool offline, bool alternative, QString pr
     return true;
 }
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if RHINE_DSP
 void AudioPlayer::refreshDsp() {
     const auto settings = DspSettings::read(AppStorage::settings());
     const auto *config = settings ? &*settings : nullptr;
@@ -1062,6 +1065,7 @@ void AudioPlayer::refreshDsp() {
         appleTransition->incoming->updateDsp(config);
     }
 }
+#endif
 void AudioPlayer::setManualGain(float gain) {
     manualGain = gain;
     const auto level = output.volume() * gain;
@@ -1087,7 +1091,7 @@ void AudioPlayer::control(QString action, double value) {
         return;
     }
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
-    if (action == "manual-pause" || action == "manual-resume") {
+    if (RHINE_DSP && (action == "manual-pause" || action == "manual-resume")) {
         const bool pause = manualFade.isActive() && value == 1 ? !fadingOut : action == "manual-pause";
         if (manualFade.isActive() && pause == fadingOut) {
             return;
@@ -1780,7 +1784,7 @@ bool AudioPlayer::startApplePlayback(const QUrl &source, bool paused, CacheOptio
 #else
     const auto effectiveSource =
         startAppleCachedSession(source, cacheOptions, mediaProvider, false, cacheSession, cacheProxyToken);
-    const auto dsp = DspSettings::read(AppStorage::settings());
+    const auto dsp = RHINE_DSP ? DspSettings::read(AppStorage::settings()) : std::nullopt;
     applePlayer = NativeTransitionPlayer::open(effectiveSource, {},
                                                ProviderRegistry::instance().mediaUserAgent(mediaProvider),
                                                dsp ? &*dsp : nullptr);
@@ -2066,7 +2070,7 @@ void AudioPlayer::advanceAppleTransition() {
             const auto &file = transition.analysis->incomingFile;
             QUrl url = file ? QUrl::fromLocalFile(*file) : transition.source;
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-            const auto dsp = DspSettings::read(AppStorage::settings());
+            const auto dsp = RHINE_DSP ? DspSettings::read(AppStorage::settings()) : std::nullopt;
             if (dsp && dsp->hasEffects() && transition.analysis->preparedAudio &&
                 !transition.rejectedPreparedAudio) {
                 transition.rejectedPreparedAudio = true;

@@ -60,6 +60,9 @@ void appendFavoriteIcon(QJsonArray &commands, QPointF center, bool liked, const 
 }
 
 namespace {
+constexpr double ModeOffset = 380.;
+constexpr double AccessorySpacing = 55.;
+
 QString clock(double milliseconds) {
     const auto seconds = int(std::max(0.0, milliseconds) / 1000);
     return QString::number(seconds / 60).rightJustified(2, '0') + ":" +
@@ -382,11 +385,10 @@ void paintControls(Painter &paint, const State &state, const QRectF &row, double
     const auto clearsTransport = [transportRight](double x, double halfWidth) {
         return x - halfWidth >= transportRight + 12.;
     };
-    constexpr double spacing = 55.;
-    const double modeX = row.right() - 380.;
-    const double mvX = modeX - spacing;
-    const double lyricsX = state.musicVideo ? mvX - spacing : mvX;
-    const double timerX = lyricsX - spacing;
+    const double modeX = row.right() - ModeOffset;
+    const double mvX = modeX - AccessorySpacing;
+    const double lyricsX = state.musicVideo ? mvX - AccessorySpacing : mvX;
+    const double timerX = row.right() - sleepTimerAnchorOffset(state.musicVideo);
     const bool sleepFits = clearsTransport(timerX, 26.);
     const bool lyricsFits = clearsTransport(lyricsX, 24.);
     const bool mvFits = !state.musicVideo || clearsTransport(mvX, 24.);
@@ -442,6 +444,11 @@ void paintControls(Painter &paint, const State &state, const QRectF &row, double
     paint.drawing.overflowCommands.swap(paint.drawing.commands);
     paint.drawing.commands.swap(barCommands);
 }
+}
+
+/** 右侧定时停止按钮中心距播放栏右边缘的水平偏移；缺少可选图标时自动向左补位后的位置。 */
+double sleepTimerAnchorOffset(bool musicVideo) {
+    return ModeOffset + (musicVideo ? 3 : 2) * AccessorySpacing;
 }
 
 /** 共用歌曲信息、图标和命中坐标，外壳与进度条由各主题组合。 */

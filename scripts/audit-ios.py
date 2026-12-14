@@ -8,10 +8,13 @@ import plistlib
 import subprocess
 import sys
 
+from audit_render import audit_render
+
 app = pathlib.Path(sys.argv[1]).resolve()
 simulator = "--simulator" in sys.argv
 expected_platform = "IOSSIMULATOR" if simulator else "IOS"
 info = plistlib.loads((app / "Info.plist").read_bytes())
+audit_render((app / "RhineMusicDatabase").read_bytes(), "iOS")
 assert info["CFBundleIdentifier"] == "rhine.music.database"
 plugin_type = "rhine.music.database.plugin-package"
 assert info.get("UISupportsDocumentBrowser") and info.get("LSSupportsOpeningDocumentsInPlace")
@@ -115,6 +118,15 @@ for name in [
         f"Missing framework: {name}"
     )
 sentry = frameworks / "SentryObjC.framework"
+if "--distribution" in sys.argv:
+    manifest = pathlib.Path(sys.argv[sys.argv.index("--distribution") + 1])
+    distribution = json.loads(manifest.read_text(encoding="utf-8"))
+    binary = (app / "RhineMusicDatabase").read_bytes()
+    for marker in (b"AppUpdater", b"update:check", b"/releases/latest/download/update.json"):
+        assert (marker in binary) == distribution["updater"], marker
+    for resource in (sentry, app / "PrivacyInfo.xcprivacy", app / "SentryCocoa-LICENSE.md"):
+        assert resource.exists() == distribution["sentry"], resource
+    assert (b"SentryObjC.framework" in binary) == distribution["sentry"]
 if sentry.exists():
     assert (app / "PrivacyInfo.xcprivacy").is_file(), "Missing iOS privacy manifest"
     plistlib.loads((app / "PrivacyInfo.xcprivacy").read_bytes())

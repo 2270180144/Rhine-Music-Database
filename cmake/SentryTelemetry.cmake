@@ -1,5 +1,16 @@
 include("${CMAKE_CURRENT_LIST_DIR}/SentryConfig.cmake")
 if(NOT RHINE_ENABLE_SENTRY)
+    # 同一目录从 ON 切到 OFF 时，链接器不会清除上次复制的随包文件。
+    set(runtime_dir "$<TARGET_FILE_DIR:RhineMusicDatabase>")
+    if(WIN32)
+        set(stale_files "${runtime_dir}/sentry-crash.exe" "${runtime_dir}/sentry-wer.dll"
+                        "${runtime_dir}/Sentry-LICENSE")
+    else()
+        set(stale_files "${runtime_dir}/sentry-crash"
+                        "$<TARGET_BUNDLE_CONTENT_DIR:RhineMusicDatabase>/Resources/Sentry-LICENSE")
+    endif()
+    add_custom_target(RhineSentryCleanup COMMAND "${CMAKE_COMMAND}" -E rm -f ${stale_files} VERBATIM)
+    add_dependencies(RhinePlaybackService RhineSentryCleanup)
     return()
 endif()
 
