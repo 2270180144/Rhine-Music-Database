@@ -1,4 +1,5 @@
 #include "WindowsTransitionPlayer.h"
+#include "PlaybackCapabilities.h"
 #include "AppleTransitionAudio.h"
 #include "AudioPlayer.h"
 #include "AppStorage.h"
@@ -170,8 +171,7 @@ void WindowsTransitionPlayer::enableSpectrum(bool enabled) {
     audio->enableSpectrum(enabled);
 }
 WindowsTransitionPlayer::TransitionOutput WindowsTransitionPlayer::transitionOutput() {
-    const auto backend = qEnvironmentVariable("QT_MEDIA_BACKEND");
-    if (!backend.isEmpty() && backend != "ffmpeg") {
+    if (!PlaybackCapabilities::configured().automaticTransition) {
         return TransitionOutput::Unsupported;
     }
     return QMediaDevices::defaultAudioOutput().isNull() ||

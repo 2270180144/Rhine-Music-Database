@@ -4,7 +4,7 @@
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
 #endif
-#include "AppUpdater.h"
+#include "AppIdentity.h"
 #include "DesktopLyricsAppearance.h"
 #include "Host.h"
 #ifdef Q_OS_MACOS
@@ -62,7 +62,7 @@ const SettingsCategory SettingsCategories[]{
     {"interface", QStringLiteral("外观与操作"), "settings"},
     {"sources", QStringLiteral("音乐来源"), "queue-note"},
     {"graphics", QStringLiteral("渲染与诊断"), "compass"},
-    {"storage", QStringLiteral("存储与更新"), "database"},
+    {"storage", RHINE_UPDATER ? QStringLiteral("存储与更新") : QStringLiteral("存储"), "database"},
 };
 
 const SettingsCategory *findCategory(const QString &id) {
@@ -1238,26 +1238,27 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
         return;
     }
 
+#if RHINE_UPDATER
     if (renderer == "update") {
         const auto buildLabel = RHINE_RELEASE_BUILD ? QString() : QStringLiteral(" · 开发版");
-        text(QStringLiteral("当前版本 / ") + AppUpdater::currentVersion() + buildLabel, body.left(),
+        text(QStringLiteral("当前版本 / ") + AppIdentity::currentVersion() + buildLabel, body.left(),
              body.top() + vertical(4), 18, "demibold", 0, baseInk);
         if (!RHINE_RELEASE_BUILD) {
-            text(AppUpdater::commitTitle(), body.left(), body.top() + vertical(32), 12, "regular", 0, muted);
+            text(AppIdentity::commitTitle(), body.left(), body.top() + vertical(32), 12, "regular", 0, muted);
         }
         const auto autoUpdate = QRectF(body.right() - 300, body.top() + vertical(50), 300, vertical(48));
         actionBlock(autoUpdate,
                     m_host->preference("auto-update") == "off" ? QStringLiteral("启动检查 / 关闭")
                                                                : QStringLiteral("启动检查 / 开启"),
                     "update:auto", QStringLiteral("启动检查"));
-        const auto status = m_host->updater.status();
+        const auto status = m_updater.status();
         text(compactContent ? status : fit(status, SettingNoteSize, body.width() - 340, "regular"), body.left(),
              body.top() + vertical(68), SettingNoteSize, "regular", 0, muted);
         // 同一组动作统一从左侧起排：check / 前往更新 / 发布说明 三者在同一行连续左对齐。
         const auto check = QRectF(body.left(), body.top() + vertical(112), 170, vertical(46));
-        actionBlock(check, m_host->updater.busy() ? QStringLiteral("取消") : QStringLiteral("检查更新"),
-                    m_host->updater.busy() ? "update:cancel" : "update:check", QStringLiteral("检查更新"));
-        if (!m_host->updater.busy() && m_host->updater.available()) {
+        actionBlock(check, m_updater.busy() ? QStringLiteral("取消") : QStringLiteral("检查更新"),
+                    m_updater.busy() ? "update:cancel" : "update:check", QStringLiteral("检查更新"));
+        if (!m_updater.busy() && m_updater.available()) {
             actionBlock(QRectF(body.left() + 186., body.top() + vertical(112), 210, vertical(46)),
                         QStringLiteral("前往更新 ↗"), "update:release", QStringLiteral("前往更新"));
         }
@@ -1267,12 +1268,15 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
              body.top() + vertical(176), SettingNoteSize, "regular", 0, muted);
         return;
     }
+#endif
 
     if (renderer == "defaults") {
         const auto restore = QRectF(body.right() - 300, body.top() + vertical(19), 300, vertical(46));
         actionBlock(restore, QStringLiteral("恢复默认设置"), "settings:restore-defaults",
                     QStringLiteral("恢复默认设置"));
-        text(QStringLiteral("仅重置终端偏好，平台、账号与更新状态保持不变。"), body.left() + 18.,
+        text(RHINE_UPDATER ? QStringLiteral("仅重置终端偏好，平台、账号与更新状态保持不变。")
+                           : QStringLiteral("仅重置终端偏好，平台与账号保持不变。"),
+             body.left() + 18.,
              body.top() + vertical(33), 14, "regular", 0, muted);
         return;
     }
@@ -1467,7 +1471,9 @@ void NativeHud::restoreSettingsDefaults() {
     if (discRotation) {
         action("disc-rotation");
     }
+#if RHINE_UPDATER
     m_host->setPreference("auto-update", QString());
+#endif
     // 调试模式仍是内部诊断偏好，但设置项已隐藏，恢复默认时必须显式关闭。
     m_host->setPreference("debug-mode", "off");
     if (PlatformFeatures::desktopHudAvailable() && shortcuts) {

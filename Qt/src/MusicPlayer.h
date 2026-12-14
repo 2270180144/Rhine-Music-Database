@@ -2,7 +2,6 @@
 #include "LyricsController.h"
 #include "PlaybackQueue.h"
 #include "PlaybackReporter.h"
-#include "SentryPlaybackFailure.h"
 #include <QElapsedTimer>
 #include <QString>
 #include <memory>
@@ -119,8 +118,6 @@ class MusicPlayer : public QObject {
 #else
     bool m_receivedSnapshot = false;
 #endif
-    QString m_playAttemptId;
-    QElapsedTimer m_playAttemptClock;
     QString m_remoteCover;
 #ifdef Q_OS_IOS
     std::unique_ptr<QObject> m_playbackBackgroundTask;
@@ -133,7 +130,13 @@ class MusicPlayer : public QObject {
                  const QJsonObject &adoptedAudio = {}, const QString &previousTrackIdentity = {});
     QString effectivePlaybackQuality() const;
     void finishOnlinePlayback(const QJsonObject &track, const QJsonObject &audio, bool reload = false);
-    void fail(QString error, RhineSentry::PlaybackFailure failure = {});
+    enum class FailureReason { LocalAccess, LocalLoad, OnlineLoad, Provider, MissingSource, Backend };
+    void fail(QString error, FailureReason reason, const QJsonObject &details = {});
+#if RHINE_SENTRY
+    QString m_playAttemptId;
+    QElapsedTimer m_playAttemptClock;
+    void reportFailure(FailureReason reason, const QJsonObject &details) const;
+#endif
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     bool m_appleTransitionsEnabled = false;
     bool m_appleTransitionAttempted = false;

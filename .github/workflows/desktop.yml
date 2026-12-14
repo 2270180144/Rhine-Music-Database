@@ -419,6 +419,14 @@ jobs:
             npm test
             echo "::endgroup::"
           done
+      # 复用已启用 SDK 的目录，直接检查 CMake 包，避免部署清理掩盖残留。
+      - name: Verify incremental build without updater and Sentry
+        if: runner.os == 'macOS' && github.event_name == 'pull_request'
+        run: |
+          cmake -S . -B output/qt-build -DRHINE_ENABLE_UPDATER=OFF -DRHINE_ENABLE_SENTRY=OFF
+          cmake --build output/qt-build --target RhineMusicDatabase RhineNativeHudRegression
+          node scripts/check-distribution.cjs --expect trimmed output/qt-build output/qt-build/RhineMusicDatabase.app
+          ctest --test-dir output/qt-build --no-tests=error --output-on-failure -R '^qt_distribution_settings_regression$'
       - name: Restore core-only artifact
         env:
           QT_ROOT: ${{ env.QT_ROOT_DIR }}
@@ -433,6 +441,7 @@ jobs:
         run: npm run build -- --plugins=core
       - name: Verify core-only artifact
         run: |
+          node scripts/check-distribution.cjs --expect default
           node scripts/package-core-only.cjs
           node scripts/check-packaged-core.cjs output/core-only/MusicBridge
       - name: Create distribution

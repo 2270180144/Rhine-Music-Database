@@ -1,0 +1,62 @@
+# 构建、模块与发行渠道
+
+## 目标与所有权
+
+根 [CMakeLists.txt](../CMakeLists.txt) 显式列出三组源码。下图实线表示编译链接依赖，虚线表示运行时通信或可选组合。箭头指向被依赖方。
+
+```mermaid
+flowchart TD
+    App["RhineMusicDatabase · main / Engine / QML / RHI"] --> Core["RhineCore · NativeApplication / HUD / Scene / MusicLibrary"]
+    App --> GPU["平台呈现、着色器、可用的 FidelityFX 后端"]
+    App -. 本地 IPC .-> Service["桌面 RhinePlaybackService"]
+    Core --> Local["本地资料库、TagLib、渲染缓存"]
+    Core -. 可选 .-> Update["AppUpdater"]
+    Core --> Playback["共享播放源码 · 桌面 RhinePlaybackCore，iOS 并入 RhineCore"]
+    Service --> Playback
+    Playback --> Business["Host / MusicApi / MusicPlayer / 队列 / 歌词 / 公共数据"]
+    Playback --> Audio["AudioPlayer / RhineAudioOutput / 音频缓存"]
+    Playback --> Platform["平台实现、AppIdentity、AppStorage"]
+    Playback -. 可选 .-> Telemetry["Sentry Native 或 Cocoa"]
+    Audio --> Backend["Qt 输出 / RhineApplePlayback / RhineWindowsTransition"]
+    Business --> Providers["ProviderRegistry / HostPlugins / PluginInstaller"]
+    Business -. BridgeProcess .-> Worker["桌面 Node 或 iOS NodeMobile · Worker / 插件 SDK"]
+    Providers -. 候选验证 .-> Worker
+```
+
+- **界面与渲染**。Engine 驱动状态和帧，NativeHud 生成绘制命令与命中区，RhiScene 消费场景数据。Qt Quick、呈现窗口、FSR 和 FG 实现留在应用目标。播放服务不链接 RhineCore、QML 或渲染资源。详见[渲染架构](RENDER-ARCHITECTURE.md)。
+- **播放与存储**。桌面在线模式下，GUI 通过 PlaybackConnection 向服务发送命令并持有快照，服务持有权威队列、播放设备及播放缓存。GUI 仍有 Host、本地资料库和 UI 会话。GUI 断开通常触发服务关闭，Linux 界面重启有独立路径。离线自测和 iOS 在进程内组合。RHINE_SYSTEM_CORE 指向承载播放源码的实际目标。[音频链路](audio/service-chain.md)和[缓存](缓存系统.md)分别说明解码和单写入边界。
+- **提供者与安装**。MusicApi 经 Host 到 Worker，Qt 的 ProviderRegistry 投影插件描述。HostPlugins 处理市场与确认，PluginInstaller 负责持久化事务。桌面 BridgeProcess 使用 QProcess，iOS 在进程内托管 NodeMobile。预装清单、插件执行、安装与市场是不同能力。详见[插件系统](插件系统.md)。
+- **身份、更新与诊断**。AppIdentity 提供版本和提交标题，生成头只在实现中使用。更新器随 NativeHud 构造和销毁，使用自己的网络管理器。正式版在线启动 8 秒后才按偏好检查。播放服务只保留共享偏好键。Sentry 按进程初始化，失败原因由播放器分类，MusicPlayerTelemetry.cpp 负责转换和上报。Crashpad 本地诊断独立于 Sentry。
+- **品牌和资源**。应用 ID、BuildIdentity、图标和平台 plist 由 CMake 和模板提供。QML 在 [Qt/CMakeLists.txt](../Qt/CMakeLists.txt) 注册，桌面资源由 [package-resources.cjs](../scripts/package-resources.cjs) 按白名单复制，iOS 由 [IOS.cmake](../Qt/IOS.cmake) 收取暂存目录。许可证随各自依赖交付。
+
+## 配置与能力
+
+[Distribution.cmake](../cmake/Distribution.cmake) 在依赖查找前解析渠道。只接受 `community`。编译选项、公开版本号、编译优化和预装插件可以分别配置。遇到未知渠道直接停止。将来增加渠道时，应在这里校验强制禁用项，拒绝与渠道冲突的缓存值，避免沿用上次构建的开启状态。
+
+| 选项 | community 默认 | 控制范围 |
+| --- | --- | --- |
+| RHINE_ENABLE_UPDATER | ON | 更新实现、MOC、定时器、偏好、设置与动作、更新回归目标 |
+| RHINE_ENABLE_SENTRY | Apple 和 Windows 开启，Linux 无 SDK | SDK、遥测实现、失败详情、诊断入口、桌面 helper 和许可证、iOS framework 与配套资源。是否实际采集还取决于端点与用户偏好 |
+| RHINE_ENABLE_SQL_CACHE | ON | 沿用 Qt Sql 和 SQLite 驱动探测，实际结果为 RHINE_SQL_CACHE。此项不保证部署工具剔除所有 SQL 插件 |
+| RHINE_ENABLE_D3D12_BACKEND | Windows 开启 | 原有 D3D12 后端和链接条件 |
+| RHINE_ENABLE_FIDELITYFX | ON | 原有 SDK 构建请求，实际后端还取决于子模块和平台 |
+
+桌面与 iOS 的 npm 入口通过 [distribution.cjs](../scripts/distribution.cjs) 传递渠道、更新器和 Sentry 选项。未提供的这三项会清除上次 npm 构建的缓存覆盖。直接调用 CMake 时遵循正常缓存语义。打包读取本次生成的 `rhine-distribution.json`，其中只含渠道、更新器与 Sentry 的有效值，随构建目录保存。应用启动不读取清单。macOS 主程序的 dSYM 放在各自构建目录的 `crash-symbol-archives/` 下，上传时必须与同一目录的二进制核对 UUID。桌面和 iOS 打包仍共享 `output/bridge-build` 暂存区，须串行执行。
+
+[PlaybackCapabilities](../Qt/src/PlaybackCapabilities.h) 描述启动时选择的输出路径。Qt 默认及 FFmpeg 路径支持受控 PCM 输出，其他 Qt 路径保守关闭相关选项。Apple 原生路径支持自动过渡，Windows FFmpeg 路径具备自动过渡和独占输出选项，两者能否同时工作仍受输出路由约束。设置表初始化和播放端使用相同选择规则，不在每帧调用设备探测。桌面两端按各自启动环境判断，尚无跨进程动态能力协商。
+
+输出控制不能证明任意曲目可访问 PCM。缓存还取决于存储、来源授权和试听状态。频谱、均衡器和未来受限音源需分别声明并验证，不能由平台名或一种能力推导。当前没有 MusicKit 后端。
+
+## 变更与验收
+
+1. 先确定所有者。公共模型和业务不得反向依赖 HUD。新增源码进入对应清单，平台或可选实现用 `target_sources` 加到实际目标。跨目标影响类布局的定义必须传播到所有使用方。
+2. 每个可选模块使用同一条件控制依赖获取、源文件及 MOC、链接、入口和回归目标。涉及 QML 时在 `qt_add_qml_module` 前筛选文件，同时检查 import 扫描、资源和创建路径。涉及权限时同步选择 plist 片段、文件类型与平台注册。外置程序须同步处理暂存、签名、许可证及增量包残留。
+3. 使用独立目录对照默认与关闭构建，审查编译图、二进制、界面、资源和依赖。桌面执行 `qt_distribution_settings_regression` 和 [成品检查](../scripts/check-distribution.cjs)，再运行离线自测。iOS 打包通过 `scripts/audit-ios.py --distribution` 对照清单检查主程序、嵌入框架、许可证及隐私清单。标记扫描不能替代实际链接或设备验收。直接复用旧构建目录时，历史对象和测试可执行文件可能仍在构建目录内，禁止整目录分发。
+4. 桌面 PR 在 macOS 复用默认构建目录关闭更新与 Sentry，部署前用 `--expect trimmed` 检查原始包并验证设置。恢复默认构建后，三端用 `--expect default` 检查交付包。两次预期独立于生成清单。设置测试应验证可操作性、状态变化、持久化和禁用路径。只在明确的视觉契约下检查相对布局或选中反馈，避免绑定具体像素、颜色和字体。后端设置用独立进程验证 FFmpeg 和回退配置，不代表真实音频设备验证。
+5. 新增渠道应增加独立构建与成品验收，确认禁用项不会回退到桌面默认实现。
+
+## 后续阶段
+
+1. **提供者与安装边界**。先拆 Host 的提供者投影、市场请求和安装事务。保留现有安装锁、回滚和账号隔离，验证没有安装器时文件打开、设置、命令和 Worker 控制通道全部不可达。随后才能成组选择 Node、NodeMobile、预装插件、plist 类型声明及权限。目前这些模块仍为必需。
+2. **播放能力协商**。桌面先从服务发布带版本的能力快照，覆盖重连、旧服务和切曲。iOS 复用同一值类型。WindowsTransitionPlayer 持有或借用 AudioPlayer，AudioPlayer 又驱动过渡，存在双向实现依赖。拆分前需验证生命周期、回压、设备切换、缓存 pin 和无缝交接。未来仅提供播放控制的后端应显式拒绝需要原始音频的操作。
+3. **呈现与品牌**。将资源集合、图标和权限模板按真实发行差异组合。继续隔离 Engine、场景快照和呈现时，先建立同机帧时间、内存、图像差异和真实 GPU 基线。保留单一渲染实现，避免只为目录分层复制资源或增加帧内调用。

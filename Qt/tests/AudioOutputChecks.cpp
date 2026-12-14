@@ -2,6 +2,7 @@
 #include "AudioOutputFormat.h"
 #include "AudioResampler.h"
 #include "AudioPlayer.h"
+#include "PlaybackCapabilities.h"
 #include "PlaybackDiagnostics.h"
 #include <QCoreApplication>
 #include <QDataStream>
@@ -464,6 +465,23 @@ int main(int argc, char **argv) {
     }
 #endif
     bool ok = policyChecks();
+    const auto fallback = PlaybackCapabilities::qtBackend("native");
+    ok &= check(!fallback.qtPcmOutput && !fallback.automaticTransition && !fallback.exclusiveOutput,
+                "A non-FFmpeg Qt backend must not advertise PCM controls");
+    ok &= check(PlaybackCapabilities::qtBackend({}).qtPcmOutput &&
+                    PlaybackCapabilities::qtBackend("ffmpeg").qtPcmOutput,
+                "Default Qt decoder and explicit FFmpeg must agree");
+    const auto playback = PlaybackCapabilities::configured();
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+    ok &= check(!playback.qtPcmOutput && playback.automaticTransition && !playback.exclusiveOutput,
+                "AVPlayer owns output and transition");
+#elif defined(Q_OS_WIN)
+    ok &= check(playback.qtPcmOutput && playback.automaticTransition && playback.exclusiveOutput,
+                "Windows FFmpeg output options");
+#else
+    ok &= check(playback.qtPcmOutput && !playback.automaticTransition && !playback.exclusiveOutput,
+                "Linux FFmpeg output options");
+#endif
     ok &= signalChecks();
     const auto path = fixture(directory.path());
     ok &= AudioPlayerRegression::production(path);

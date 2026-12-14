@@ -4,11 +4,11 @@ const os = require('node:os');
 const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { buildVersion, packageIdentity, sentryEnvironment } = require('./release-version.cjs');
+const { distributionArgs, readDistribution } = require('./distribution.cjs');
 const root = path.resolve(__dirname, '..');
 process.chdir(root);
 const simulator = process.argv.includes('--simulator');
 const prepareOnly = process.argv.includes('--prepare-only');
-const sentryEnabled = !/^(0|off|false|no)$/i.test(process.env.RHINE_ENABLE_SENTRY || 'ON');
 const qtVersion = '6.12.0';
 const kit =
     process.env.RHINE_IOS_QT ||
@@ -133,14 +133,6 @@ fs.rmSync(path.join(build, 'Release/RhineMusicDatabase.app/RhineAssets/third-par
     recursive: true,
     force: true,
 });
-if (!sentryEnabled) {
-    fs.rmSync(path.join(build, 'Release/RhineMusicDatabase.app/PrivacyInfo.xcprivacy'), { force: true });
-    fs.rmSync(path.join(build, 'Release/RhineMusicDatabase.app/SentryCocoa-LICENSE.md'), { force: true });
-    fs.rmSync(path.join(build, 'Release/RhineMusicDatabase.app/Frameworks/SentryObjC.framework'), {
-        recursive: true,
-        force: true,
-    });
-}
 run(path.join(kit, 'bin/qt-cmake'), [
     '-S',
     '.',
@@ -156,11 +148,19 @@ run(path.join(kit, 'bin/qt-cmake'), [
     `-DRHINE_IOS_RESOURCES=${resources}`,
     `-DRHINE_IOS_FFMPEG_ROOT=${ffmpeg}`,
     '-DRHINE_PACKAGE_APP=OFF',
-    `-DRHINE_ENABLE_SENTRY=${sentryEnabled ? 'ON' : 'OFF'}`,
+    ...distributionArgs(),
     `-DRHINE_SENTRY_ENVIRONMENT=${sentryEnvironment(version)}`,
     `-DRHINE_VERSION=${version.version}`,
     `-DRHINE_RELEASE_BUILD=${version.release ? 'ON' : 'OFF'}`,
 ]);
+if (!readDistribution(build).sentry) {
+    fs.rmSync(path.join(build, 'Release/RhineMusicDatabase.app/PrivacyInfo.xcprivacy'), { force: true });
+    fs.rmSync(path.join(build, 'Release/RhineMusicDatabase.app/SentryCocoa-LICENSE.md'), { force: true });
+    fs.rmSync(path.join(build, 'Release/RhineMusicDatabase.app/Frameworks/SentryObjC.framework'), {
+        recursive: true,
+        force: true,
+    });
+}
 run('cmake', [
     '--build',
     build,
@@ -179,7 +179,13 @@ if (!fs.existsSync(app)) {
 }
 // Xcode 增量构建会保留已从资源清单移除的旧文件，审计前只清理成品中的 Finder 元数据。
 run('find', [app, '-type', 'f', '-name', '.DS_Store', '-delete']);
-run(process.env.PYTHON || 'python3', ['scripts/audit-ios.py', app, ...(simulator ? ['--simulator'] : [])]);
+run(process.env.PYTHON || 'python3', [
+    'scripts/audit-ios.py',
+    app,
+    '--distribution',
+    path.join(build, 'rhine-distribution.json'),
+    ...(simulator ? ['--simulator'] : []),
+]);
 if (simulator) {
     run('codesign', ['--force', '--deep', '--sign', '-', app]);
     console.log(`Simulator app: ${app}`);

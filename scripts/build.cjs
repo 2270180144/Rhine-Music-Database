@@ -6,12 +6,12 @@ const { createHash } = require('node:crypto');
 const { app: defaultAppPath, resourceDirectory } = require('./app-layout.cjs');
 const { buildVersion, packageIdentity, sentryEnvironment } = require('./release-version.cjs');
 const { spawnSync } = require('node:child_process');
+const { distributionArgs, readDistribution } = require('./distribution.cjs');
 const root = path.resolve(__dirname, '..');
 process.chdir(root);
 const win = process.platform === 'win32';
 const mac = process.platform === 'darwin';
 const linux = process.platform === 'linux';
-const sentryEnabled = (win || mac) && (process.env.RHINE_ENABLE_SENTRY || 'ON').toUpperCase() !== 'OFF';
 if (!win && !mac && !linux) {
     throw Error('Supported platforms: macOS, Linux and Windows');
 }
@@ -288,13 +288,13 @@ function buildQt() {
         `-DCMAKE_PREFIX_PATH=${qt}`,
         `-DCMAKE_BUILD_TYPE=${config}`,
         '-DRHINE_PACKAGE_APP=OFF',
+        ...distributionArgs(),
         `-DRHINE_VERSION=${version.version}`,
         `-DRHINE_RELEASE_BUILD=${version.release ? 'ON' : 'OFF'}`,
     ];
     if (win || mac) {
         // CMake 生成符号时使用当前运行的 Node，避免依赖 PATH 里的系统安装。
         configure.push(`-DRHINE_CRASH_NODE=${process.execPath}`);
-        configure.push(`-DRHINE_ENABLE_SENTRY=${sentryEnabled ? 'ON' : 'OFF'}`);
         configure.push(`-DRHINE_SENTRY_ENVIRONMENT=${sentryEnvironment(version)}`);
     }
     run('cmake', configure);
@@ -1158,7 +1158,8 @@ function prepareLinuxAppDir(app) {
 /**
  * 组装独立应用并执行平台部署和签名，所有文件沿用原资源清单。
  */
-function deployApp(qt, config, existingBundle = '', withSentry = sentryEnabled) {
+function deployApp(qt, config, buildDirectory, existingBundle = '') {
+    const { sentry: withSentry } = readDistribution(buildDirectory);
     const app = path.resolve(existingBundle || defaultAppPath);
     if (!existingBundle && fs.existsSync(app)) {
         fs.renameSync(app, app + '.previous-' + Date.now());
@@ -1399,10 +1400,8 @@ if (process.argv[2] === '--resources-only') {
         buildDirectory = parent;
     }
     run('cmake', ['--build', buildDirectory, '--target', 'RhineCrashSymbols']);
-    const cache = fs.readFileSync(path.join(buildDirectory, 'CMakeCache.txt'), 'utf8');
-    const withSentry = /^RHINE_ENABLE_SENTRY:BOOL=(?:ON|YES|TRUE|Y|1)\r?$/im.test(cache);
-    console.log(deployApp(qt, config, path.resolve(bundle), withSentry));
+    console.log(deployApp(qt, config, buildDirectory, path.resolve(bundle)));
 } else {
     const { qt, config } = buildQt();
-    console.log(deployApp(qt, config));
+    console.log(deployApp(qt, config, 'output/qt-build'));
 }

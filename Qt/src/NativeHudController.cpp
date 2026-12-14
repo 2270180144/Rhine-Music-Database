@@ -208,9 +208,12 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
     if (hasMaskStrength) {
         archiveMaskStrength = std::clamp(savedMaskStrength, 0, 100);
     }
-    connect(&host->updater, &AppUpdater::updateAvailable, this, [this] {
-        m_music->status = "发现新版本 " + m_host->updater.latestVersion() + "，可在设置中前往发布页面更新";
+#if RHINE_UPDATER
+    connect(&m_updater, &AppUpdater::changed, host, &Host::invalidate);
+    connect(&m_updater, &AppUpdater::updateAvailable, this, [this] {
+        m_music->status = "发现新版本 " + m_updater.latestVersion() + "，可在设置中前往发布页面更新";
     });
+#endif
     connect(music, &MusicLibrary::invalidated, this, &NativeHud::finishPage);
     connect(music, &MusicLibrary::invalidated, this, &NativeHud::ensureSearchFilled);
     connect(music, &MusicLibrary::invalidated, this, [this] {
@@ -344,9 +347,11 @@ void NativeHud::openModal(QString kind, bool returning) {
     // 换页时收起所有下拉块，避免展开状态跨页面残留。
     expandedPreference.clear();
     cacheMessage.clear();
+#if RHINE_SENTRY
     if (!sentryDiagnosticBusy) {
         sentryDiagnosticMessage.clear();
     }
+#endif
     motion.set(true, lastTime, reduced);
     if (opening) {
         playSurfaceSound(!returning);
@@ -1436,20 +1441,21 @@ void NativeHud::action(QString value) {
         return;
     }
 
+#if RHINE_UPDATER
     if (value.startsWith("update:")) {
-        auto &updater = m_host->updater;
         if (value == "update:check") {
-            updater.check();
+            m_updater.check();
         } else if (value == "update:cancel") {
-            updater.cancel();
+            m_updater.cancel();
         } else if (value == "update:release") {
-            updater.openRelease();
+            m_updater.openRelease();
         } else if (value == "update:auto") {
             const bool enabled = m_host->preference("auto-update") != "off";
             m_host->setPreference("auto-update", enabled ? "off" : "on");
         }
         return;
     }
+#endif
     if (value == "history:clear") {
         m_music->clearHistory([owner = QPointer(this)](QJsonArray items) {
             if (!owner) {

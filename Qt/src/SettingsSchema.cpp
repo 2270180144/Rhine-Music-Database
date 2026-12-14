@@ -1,4 +1,5 @@
 #include "SettingsSchema.h"
+#include "PlaybackCapabilities.h"
 #include "ArchiveKeyboard.h"
 #include "GraphicsBackend.h"
 #include "Host.h"
@@ -709,23 +710,24 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultValue = Off,
              .choices = onOffChoices(),
              .visible = desktopWindowVisible});
-#ifdef Q_OS_WIN
-        add({.id = "audio-exclusive",
-             .section = SectionId::Audio,
-             .kind = SettingKind::Choice,
-             .binding = {.kind = BindingKind::Preference,
-                         .preferenceKey = "audio-exclusive",
-                         .action = "audio-exclusive",
-                         .actionPrefix = "setting:audio-exclusive:"},
-             .storage = StorageType::OnOff,
-             .order = 140,
-             .titleEn = "EXCLUSIVE AUDIO",
-             .titleZh = "音频独占输出",
-             .description = "独占系统默认音频设备，其他应用可能无法发声；设备不允许独占时请关闭此选项。",
-             .restartHint = QStringLiteral("下一次播放生效"),
-             .defaultValue = Off,
-             .choices = onOffChoices()});
-#endif
+        const auto playback = PlaybackCapabilities::configured();
+        if (playback.exclusiveOutput) {
+            add({.id = "audio-exclusive",
+                 .section = SectionId::Audio,
+                 .kind = SettingKind::Choice,
+                 .binding = {.kind = BindingKind::Preference,
+                             .preferenceKey = "audio-exclusive",
+                             .action = "audio-exclusive",
+                             .actionPrefix = "setting:audio-exclusive:"},
+                 .storage = StorageType::OnOff,
+                 .order = 140,
+                 .titleEn = "EXCLUSIVE AUDIO",
+                 .titleZh = "音频独占输出",
+                 .description = "独占系统默认音频设备，其他应用可能无法发声；设备不允许独占时请关闭此选项。",
+                 .restartHint = QStringLiteral("下一次播放生效"),
+                 .defaultValue = Off,
+                 .choices = onOffChoices()});
+        }
         add({.id = "quality",
              .section = SectionId::Audio,
              .kind = SettingKind::Choice,
@@ -737,25 +739,25 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultTarget = qualityDefault,
              .choicesFor = qualityChoices,
              .visible = qualityVisible});
-#if !defined(Q_OS_MACOS) && !defined(Q_OS_IOS)
-        add({.id = "audio-output-policy",
-             .section = SectionId::Audio,
-             .kind = SettingKind::Choice,
-             .binding = {.kind = BindingKind::Preference,
-                         .preferenceKey = "audio-output-policy",
-                         .action = "audio-output-policy",
-                         .actionPrefix = "setting:audio-output-policy:"},
-             .storage = StorageType::Enum,
-             .order = 120,
-             .titleEn = "AUDIO OUTPUT",
-             .titleZh = "输出格式",
-             .description = "跟随系统按当前输出设备的混音格式提交，通常转换最少、兼容性最好；保留源格式仅在设"
-                            "备直接支持时生效，否则自动回退。",
-             .defaultValue = "system",
-             .choices = {{"system", QStringLiteral("跟随系统（推荐）")},
-                         {"source", QStringLiteral("保留源格式")}}});
-#endif
-        if constexpr (PlatformFeatures::AutomaticTransition) {
+        if (playback.qtPcmOutput) {
+            add({.id = "audio-output-policy",
+                 .section = SectionId::Audio,
+                 .kind = SettingKind::Choice,
+                 .binding = {.kind = BindingKind::Preference,
+                             .preferenceKey = "audio-output-policy",
+                             .action = "audio-output-policy",
+                             .actionPrefix = "setting:audio-output-policy:"},
+                 .storage = StorageType::Enum,
+                 .order = 120,
+                 .titleEn = "AUDIO OUTPUT",
+                 .titleZh = "输出格式",
+                 .description = "跟随系统按当前输出设备的混音格式提交，通常转换最少、兼容性最好；保留源格式仅在设"
+                                "备直接支持时生效，否则自动回退。",
+                 .defaultValue = "system",
+                 .choices = {{"system", QStringLiteral("跟随系统（推荐）")},
+                             {"source", QStringLiteral("保留源格式")}}});
+        }
+        if (playback.automaticTransition) {
             add({.id = "apple-smart-transition",
                  .section = SectionId::Audio,
                  .kind = SettingKind::Choice,
@@ -1300,7 +1302,9 @@ const QVector<SettingsSection> &sections() {
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 120, alwaysVisible},
 #endif
         {SectionId::Footer, 9, 90, "CONFIG", "配置管理", "defaults", 84, alwaysVisible},
+#if RHINE_UPDATER
         {SectionId::Update, 10, 100, "SOFTWARE UPDATE", "软件更新", "update", 220, alwaysVisible},
+#endif
         {SectionId::Project, 11, 110, "PROJECT", "项目与开源参考", {}, 0, alwaysVisible}};
     return values;
 }

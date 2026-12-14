@@ -630,7 +630,7 @@ QJsonObject Host::credentialCookies(const QJsonObject &credentials, const QStrin
 
 Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConnection *connection,
            QString isolatedCachePath, CredentialStorage credentialStorage)
-    : QObject(parent), updater(test), root(path), offline(test), remote(test ? nullptr : connection),
+    : QObject(parent), root(path), offline(test), remote(test ? nullptr : connection),
       persistPlatformCredentials(!test && !connection && credentialStorage == CredentialStorage::Platform &&
                                  !qEnvironmentVariableIntValue("RHINE_DISABLE_PLATFORM_CREDENTIALS")),
       playbackOnly(service) {
@@ -650,7 +650,6 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
     if (provider.isEmpty()) {
         provider = "siren";
     }
-    connect(&updater, &AppUpdater::changed, this, &Host::invalidate);
     if (remote) {
         connect(remote, &PlaybackConnection::pluginRuntimeFailed, this, &Host::markPluginRuntimeFailure);
         connect(remote, &PlaybackConnection::storageInvalidated, this, [this] { clearNetworkImages(); });
@@ -2394,7 +2393,9 @@ const QStringList &preferenceKeys() {
         "fsr-sharpness",
         "fg",
         "close-behavior",
+#if RHINE_UPDATER
         "auto-update",
+#endif
         "volume",
         "quality",
         "alternate-source",

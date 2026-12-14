@@ -219,6 +219,28 @@ cd Rhine-Music-Database/
 nix-build --cores 6
 ```
 
+### 发行配置
+
+默认渠道为 `community`。沿用上面的依赖准备步骤，`npm run build` 和 `npm run build:ios` 默认保留各平台原有功能。以下为 POSIX shell 示例，直接运行 CMake 时使用同名 `-D` 参数。
+
+```sh
+RHINE_DISTRIBUTION=community RHINE_ENABLE_UPDATER=OFF RHINE_ENABLE_SENTRY=OFF npm run build
+npm test
+```
+
+要并存两套桌面构建，先用默认构建准备资源，再在独立目录验证裁剪。以下以 macOS 为例。
+
+```sh
+cmake -S . -B output/trim -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_PREFIX_PATH="$HOME/Qt/6.12.0/macos" -DRHINE_PACKAGE_APP=OFF \
+    -DRHINE_ENABLE_UPDATER=OFF -DRHINE_ENABLE_SENTRY=OFF
+cmake --build output/trim
+ctest --test-dir output/trim --output-on-failure -R '^qt_(distribution_settings_regression|offline)$'
+node scripts/check-distribution.cjs output/trim output/trim/RhineMusicDatabase.app
+```
+
+`--plugins=core` 只选择预装内容，仍包含插件系统和 Node。商店渠道尚未启用。完整选择规则、模块依赖图与新增模块验收见[架构与发行配置](docs/ARCHITECTURE.md)。
+
 ### 调试
 
 默认使用 **Release** 构建，Linux 自动启用 LTO 优化（不可用时降级并告警）。CI 使用 `RHINE_REQUIRE_LTO=1` 强制要求 LTO。

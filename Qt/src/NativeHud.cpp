@@ -1587,7 +1587,12 @@ void NativeHud::navigation(double width) {
     control("音乐检索  /", x, 118, 184, "search");
     control(m_music->isLocal() ? "本地曲库" : (m_music->isSiren() ? "＋ 塞壬曲库" : "＋ 我的音乐"), x + 200,
             118, 184, "saved");
-    control(m_host->updater.available() ? "设置 · 更新" : "设置", x + 400, 118, 120, "settings");
+#if RHINE_UPDATER
+    const auto settingsLabel = m_updater.available() ? "设置 · 更新" : "设置";
+#else
+    const auto settingsLabel = "设置";
+#endif
+    control(settingsLabel, x + 400, 118, 120, "settings");
 }
 double NativeHud::footerCaptionTop() const {
     return desktopPlayerTop() - 17. - 10 * (textScale() - 1);

@@ -1,6 +1,7 @@
 #include "PluginTestPackage.h"
 #include <QEventLoop>
 #include "NativeHud.h"
+#include "PlaybackCapabilities.h"
 #include "DesktopLyricsLayout.h"
 #include "AppStorage.h"
 #include "ProviderRegistry.h"
@@ -140,7 +141,9 @@ bool checkSettingsSchema() {
         {SettingsSchema::SectionId::Storage, 7, "STORAGE", "存储与缓存"},
         {SettingsSchema::SectionId::Performance, 8, "PERFORMANCE", "性能与诊断"},
         {SettingsSchema::SectionId::Footer, 9, "CONFIG", "配置管理"},
+#if RHINE_UPDATER
         {SettingsSchema::SectionId::Update, 10, "SOFTWARE UPDATE", "软件更新"},
+#endif
         {SettingsSchema::SectionId::Project, 11, "PROJECT", "项目与开源参考"},
     };
     const auto &sections = SettingsSchema::sections();
@@ -158,16 +161,17 @@ bool checkSettingsSchema() {
         }
     }
     QStringList audio{"quality"};
-    if constexpr (PlatformFeatures::AutomaticTransition) {
+    const auto playback = PlaybackCapabilities::configured();
+    if (playback.automaticTransition) {
         audio.append("apple-smart-transition");
     }
-#if !defined(Q_OS_MACOS) && !defined(Q_OS_IOS)
-    audio.append("audio-output-policy");
-#endif
+    if (playback.qtPcmOutput) {
+        audio.append("audio-output-policy");
+    }
     audio.append("mv-auto");
-#ifdef Q_OS_WIN
-    audio.append("audio-exclusive");
-#endif
+    if (playback.exclusiveOutput) {
+        audio.append("audio-exclusive");
+    }
     audio.append("alternative");
     QStringList preferences{"theme", "case-appearance", "text-scale", "archive-mask", "play-button-style"};
 #ifdef Q_OS_WIN
@@ -1865,7 +1869,7 @@ struct PlayerBarBox {
     QString action;
     QRectF rect;
 };
-QRectF playerBarHitRect(const QJsonObject &hit) {
+QRectF hudHitRect(const QJsonObject &hit) {
     return {hit["x"].toDouble(), hit["y"].toDouble(), hit["width"].toDouble(), hit["height"].toDouble()};
 }
 QRectF playerBarTextRect(Glyphs &glyphs, const QJsonArray &command) {
@@ -1915,7 +1919,7 @@ bool checkPlayerBarControlLayout(Glyphs &glyphs) {
         for (const auto &value : drawing.hits) {
             const auto hit = value.toObject();
             const auto action = hit["action"].toString();
-            const auto rect = playerBarHitRect(hit);
+            const auto rect = hudHitRect(hit);
             if (transport.contains(action)) {
                 transportBoxes.append({action, rect});
             } else if (companions.contains(action)) {
@@ -2070,7 +2074,7 @@ bool checkPlayerBarControlLayout(Glyphs &glyphs) {
         QStringList overflowActions;
         for (const auto &value : inside.hits) {
             const auto hit = value.toObject();
-            if (playerBarHitRect(hit).bottom() <= row.top()) {
+            if (hudHitRect(hit).bottom() <= row.top()) {
                 overflowActions.append(hit["action"].toString());
             }
         }
@@ -9697,65 +9701,190 @@ bool checkArchiveHudAtlas() {
 }
 
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
+// 独立列出产品约定，不从被测 PlaybackCapabilities 再推导预期。
+static bool checkPlaybackSettings(const QString &backend) {
+    const bool ffmpeg = backend == "ffmpeg";
+    qputenv("QT_MEDIA_BACKEND", ffmpeg ? "ffmpeg" : "native");
+#if defined(Q_OS_MACOS)
+    const PlaybackCapabilities expected{.automaticTransition = true};
+#elif defined(Q_OS_WIN)
+    const PlaybackCapabilities expected{ffmpeg, ffmpeg, ffmpeg};
+#else
+    const PlaybackCapabilities expected{.qtPcmOutput = ffmpeg};
+#endif
+    const auto actual = PlaybackCapabilities::configured();
+    const auto matches = [](const QString &id, bool capability, bool expected) {
+        if (capability != expected || (SettingsSchema::find(id) != nullptr) != expected) {
+            qCritical() << "Playback capability or settings registration mismatch" << id << expected;
+            return false;
+        }
+        return true;
+    };
+    return matches("audio-output-policy", actual.qtPcmOutput, expected.qtPcmOutput) &&
+           matches("audio-exclusive", actual.exclusiveOutput, expected.exclusiveOutput) &&
+           matches("apple-smart-transition", actual.automaticTransition, expected.automaticTransition);
+}
+
+// 从实际命中区派发，拒绝被其他控件遮住的入口。坐标和装饰尺寸不属于功能契约。
+static bool activateSetting(NativeHud &hud, const QString &action) {
+    const auto bounds = hudHitRect(getHit(hud.hits, action));
+    QString top;
+    for (const auto &entry : hud.hits) {
+        const auto hit = entry.toObject();
+        if (hudHitRect(hit).contains(bounds.center())) {
+            top = hit["action"].toString();
+        }
+    }
+    if (bounds.isEmpty() || top != action) {
+        qCritical() << "Settings action missing or obscured" << action << top;
+        return false;
+    }
+    hud.action(top);
+    return true;
+}
+
+static bool checkDistributionSettings(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    NativeHud hud(&host, &glyphs, &music, {});
+    // 更新器已按离线模式构造。仅在独立进程的临时存储中开启偏好读写。
+    QScopedValueRollback<bool> preferences(host.offline, false);
+    const QJsonObject frame{{"mode", "archive"}};
+    const auto draw = [&] { hud.draw(frame, 1920., 1.); };
+    hud.reduced = true;
+    hud.openModal("settings");
+    draw();
+    QSet<QString> actions;
+    bool checked = false;
+    bool toggled = false;
+    for (const auto &category : {"storage", "graphics"}) {
+        if (!activateSetting(hud, QStringLiteral("settings:category:") + category)) {
+            return false;
+        }
+        draw();
+        const auto maximum = hud.settingsScrollMaximum();
+        for (double offset = 0.; offset < maximum + 400.; offset += 400.) {
+            hud.settingsScroll = std::min(offset, maximum);
+            draw();
+            for (const auto &hit : hud.hits) {
+                actions.insert(hit.toObject()["action"].toString());
+            }
+            if (!checked && hasAction(hud.hits, "update:check")) {
+                if (!activateSetting(hud, "update:check")) {
+                    return false;
+                }
+                draw();
+                if (!hasHudText(hud, "离线模式不检查更新")) {
+                    qCritical() << "Check for updates did not display the offline result";
+                    return false;
+                }
+                checked = true;
+            }
+            if (!toggled && hasAction(hud.hits, "update:auto")) {
+                for (const auto &value : {"off", "on"}) {
+                    if (!activateSetting(hud, "update:auto") || host.preference("auto-update") != value) {
+                        qCritical() << "Startup update preference did not switch to" << value;
+                        return false;
+                    }
+                    draw();
+                }
+                toggled = true;
+            }
+        }
+    }
+    const bool updater = RHINE_UPDATER;
+    if (Host::isPreferenceKey("auto-update") != updater || checked != updater || toggled != updater ||
+        actions.contains("update:release") != updater || actions.contains("update:cancel")) {
+        qCritical() << "Updater settings mismatch" << actions;
+        return false;
+    }
+#if RHINE_SENTRY
+    if (!actions.contains("sentry:diagnose") || !Host::isPreferenceKey("sentry-consent")) {
+        return false;
+    }
+    host.setPreference("sentry-consent", "off");
+    if (host.preference("sentry-consent") != "off") {
+        return false;
+    }
+    hud.action("sentry:diagnose");
+    return !hud.sentryDiagnosticBusy && hud.sentryDiagnosticMessage ==
+        (RhineSentry::configured() ? QStringLiteral("遥测已关闭，请先开启遥测")
+                                   : QStringLiteral("当前构建未配置有效的遥测端点"));
+#else
+    host.setPreference("sentry-consent", "off");
+    return !actions.contains("sentry:diagnose") && !actions.contains("sentry-consent") &&
+           !Host::isPreferenceKey("sentry-consent") && host.preference("sentry-consent").isEmpty();
+#endif
+}
+
 static bool checkSettingsCategoryHighlight(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     MusicLibrary music(&host, content);
     NativeHud hud(&host, &glyphs, &music, {});
     const QJsonObject frame{{"mode", "archive"}};
     hud.reduced = true;
     hud.openModal("settings");
-    const auto check = [&](double width, const QString &active, const char *scenario) {
-        hud.draw(frame, width, 1.);
-        const QStringList categories{"playback", "lyrics", "interface", "sources", "graphics", "storage"};
-        for (const auto &category : categories) {
-            const auto hit = getHit(hud.hits, "settings:category:" + category);
-            const auto hasFill = [&](double span) {
-                return std::any_of(hud.commands.cbegin(), hud.commands.cend(), [&](const auto &entry) {
-                    const auto op = entry.toArray();
-                    return op.size() == 6 && op[0] == "fill" && op[2] == hit["x"] && op[3] == hit["y"] &&
-                           op[4] == span && op[5] == hit["height"];
-                });
-            };
-            const bool selected = category == active;
-            if (hit.isEmpty() || hasFill(hit["width"].toDouble()) != selected || hasFill(3.) != selected) {
-                qCritical() << "Wrong settings category highlight" << scenario << category << active;
+    double width = 1920.;
+    const auto draw = [&] { hud.draw(frame, width, 1.); };
+    // #124 要求只有当前分类有选中背景，允许调整边距、颜色和强调条宽度。
+    const auto highlighted = [&](const QString &active) {
+        for (const auto &entry : hud.hits) {
+            const auto hit = entry.toObject();
+            const auto action = hit["action"].toString();
+            if (!action.startsWith("settings:category:")) {
+                continue;
+            }
+            const auto row = hudHitRect(hit);
+            const bool selected = std::any_of(hud.commands.cbegin(), hud.commands.cend(), [&](const auto &cmd) {
+                const auto op = cmd.toArray();
+                if (op[0] != "fill") {
+                    return false;
+                }
+                const QRectF fill(op[2].toDouble(), op[3].toDouble(), op[4].toDouble(), op[5].toDouble());
+                // 排除覆盖整块面板的背景，选中反馈应属于这一行。
+                return row.contains(fill) && fill.contains(row.center());
+            });
+            if (selected != (action == "settings:category:" + active)) {
+                qCritical() << "Wrong active settings category" << active << action;
                 return false;
             }
         }
+        return hasAction(hud.hits, "settings:category:" + active);
+    };
+    const auto select = [&](const QString &action) {
+        if (!activateSetting(hud, action)) {
+            return false;
+        }
+        draw();
         return true;
     };
-    if (!check(1920., "playback", "initial settings")) {
+    draw();
+    if (!highlighted("playback") || !select("settings:category:graphics") || !highlighted("graphics") ||
+        !select("expand:dynamic-resolution") ||
+        !hasAction(hud.hits, "setting:dynamic-resolution:on") ||
+        !hasAction(hud.hits, "setting:dynamic-resolution:off")) {
         return false;
     }
-    hud.action("settings:category:graphics");
-    hud.draw(frame, 1920., 1.);
-    const auto dynamicResolution = getHit(hud.hits, "expand:dynamic-resolution");
-    const auto renderScale = std::find_if(hud.hits.cbegin(), hud.hits.cend(), [](const QJsonValue &entry) {
-        return entry.toObject()["action"].toString().startsWith("render-scale:");
-    });
-    if (dynamicResolution.isEmpty() || renderScale == hud.hits.cend() ||
-        dynamicResolution["y"].toDouble() <= renderScale->toObject()["y"].toDouble()) {
-        qCritical() << "Dynamic resolution must appear below the render scale";
-        return false;
-    }
-    hud.action("expand:dynamic-resolution");
-    hud.draw(frame, 1920., 1.);
-    if (!hasAction(hud.hits, "setting:dynamic-resolution:off") ||
-        !hasAction(hud.hits, "setting:dynamic-resolution:on")) {
-        qCritical() << "The dynamic resolution row must expose on and off controls";
-        return false;
-    }
-
-    hud.action("settings:category:interface");
-    if (!check(1920., "interface", "category change")) {
+    hud.key("Escape", false);
+    draw();
+    if (!select("settings:category:interface") || hasAction(hud.hits, "expand:dynamic-resolution") ||
+        !hasAction(hud.hits, "expand:theme")) {
         return false;
     }
     hud.setSettingsSearch("界面配色");
-    if (!check(1920., "interface", "search results") || !hasAction(hud.hits, "settings:found:0")) {
+    draw();
+    if (!highlighted("interface") || getHit(hud.hits, "settings:found:0")["label"] != "界面配色" ||
+        !select("settings:found:0") || !select("expand:theme")) {
         return false;
     }
-    hud.draw(frame, 1160., 1.);
-    hud.action("settings:index");
-    return check(1160., "interface", "return to the narrow category list");
+    const auto initial = hud.themeMode;
+    const QString target = initial == "light" ? "dark" : "light";
+    if (!select("setting:theme:" + target) || hud.themeMode != target) {
+        return false;
+    }
+    hud.action("setting:theme:" + initial);
+    width = 1160.;
+    draw();
+    return select("settings:index") && highlighted("interface") && select("settings:category:interface") &&
+           hasAction(hud.hits, "expand:theme");
 }
 
 static bool checkSettingsDropdown(Host &host, Glyphs &glyphs, const QJsonObject &content) {
@@ -10851,7 +10980,9 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
                                                "single-play-mode",
                                                "quality",
                                                "disc-rotation",
+#if RHINE_UPDATER
                                                "update:check",
+#endif
                                                "replay",
                                                "settings:restore-defaults"};
             QStringList reachableSettings = requiredSettings;
@@ -11873,6 +12004,9 @@ int main(int argc, char **argv) {
     if (!storage.isValid() || !AppStorage::initializePortable(storage.path()).isEmpty()) {
         return 1;
     }
+    if (application.arguments().value(1) == "--playback-settings") {
+        return checkPlaybackSettings(application.arguments().value(2)) ? 0 : 1;
+    }
     const auto root = application.arguments().value(1);
     Glyphs glyphs(root);
     if (application.arguments().contains("--playback-follow-guard")) {
@@ -11881,6 +12015,11 @@ int main(int argc, char **argv) {
         return checkPlaybackFollowGuard(host, content) ? 0 : 1;
     }
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
+    if (application.arguments().contains("--distribution-settings")) {
+        Host host(root, true);
+        const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
+        return checkDistributionSettings(host, glyphs, content) ? 0 : 1;
+    }
     if (application.arguments().contains("--settings-category-highlight")) {
         Host host(root, true);
         const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();

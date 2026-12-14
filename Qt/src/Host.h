@@ -2,7 +2,6 @@
 #include "AudioPlayer.h"
 #include "PlatformFeatures.h"
 #include "PlaybackDiagnostics.h"
-#include "AppUpdater.h"
 #include <QCache>
 #include <QDeadlineTimer>
 #include <QImage>
@@ -142,7 +141,6 @@ class Host : public QObject {
     PlaybackDiagnostics playbackDiagnostics;
     void enablePlaybackDiagnostics(bool enabled);
     QJsonObject playbackSnapshot() const;
-    AppUpdater updater;
     QString root;
     bool offline;
     std::function<QJsonObject(QString, QJsonObject)> fixture;
