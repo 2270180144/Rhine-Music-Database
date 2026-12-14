@@ -91,19 +91,21 @@ void MusicLibrary::restoreIdentityName() {
 }
 
 void MusicLibrary::restoreCachedAccount() {
-    accountExpired = false;
     if (isLocal()) {
+        accountExpired = false;
         uid.clear();
         nickname = QStringLiteral("本地音乐");
         return;
     }
     if (isSiren()) {
+        accountExpired = false;
         uid.clear();
         nickname = QStringLiteral("本地收藏");
         return;
     }
     const auto authenticated = host->authenticated();
     if (authenticated) {
+        accountExpired = false;
         uid = host->preference("account-id-" + accountKey());
         nickname = identityNames.value(provider);
         if (nickname.isEmpty()) {
@@ -298,6 +300,7 @@ void MusicLibrary::switchProvider(QString source, QString variant, Completion do
     host->setPreference("provider", source);
     api.provider = source;
     player.refreshQualityPreference();
+    accountExpired = false;
     restoreCachedAccount();
     restoringAccount = false;
     m_pendingLane = -1;

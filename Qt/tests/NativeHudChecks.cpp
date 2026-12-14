@@ -1465,6 +1465,47 @@ bool checkAccountCacheScope(const QString &root, const QJsonObject &content) {
     return music.uid.isEmpty() && music.nickname == QStringLiteral("未登录") && music.provider == second;
 }
 
+/** 登录已失效状态下重载插件，不得抹除失效标记或从缓存恢复旧账号。 */
+bool checkPluginReloadExpiredAccount(const QString &root, const QJsonObject &content) {
+    Host host(root, false);
+    auto &registry = ProviderRegistry::instance();
+    QJsonArray previous;
+    for (const auto &id : registry.ids()) {
+        const auto manifest = registry.manifest(id);
+        if (!manifest.isEmpty()) {
+            previous.append(QJsonObject{{"manifest", manifest}});
+        }
+    }
+    const auto restoreRegistry = qScopeGuard([&] { registry.load(root, previous); });
+    const QString id = "reload-expired-test";
+    auto manifests = previous;
+    QJsonObject manifest{{"id", id}};
+    manifest["display"] = QJsonObject{{"name", id}};
+    manifest["capabilities"] = QJsonObject{};
+    manifests.append(QJsonObject{{"manifest", manifest}});
+    registry.load(root, manifests);
+
+    MusicLibrary music(&host, content);
+    music.provider = music.api.provider = id;
+    const QString prefKey = "account-id-" + music.accountKey();
+    host.setPreference(prefKey, "stale-user");
+    if (host.preference(prefKey) != "stale-user") {
+        qCritical() << "Failed to persist test account preference";
+        return false;
+    }
+    music.accountExpired = true;
+    music.uid.clear();
+    music.nickname = QStringLiteral("登录已失效");
+    music.reloadPluginState();
+    if (!music.accountExpired || !music.uid.isEmpty() || music.nickname != QStringLiteral("登录已失效")) {
+        qCritical() << "Expired account state corrupted on plugin reload:"
+                    << "expired=" << music.accountExpired << "uid=" << music.uid
+                    << "nickname=" << music.nickname;
+        return false;
+    }
+    return true;
+}
+
 bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     if (!PlatformFeatures::PagedSongDetail) {
         return true;
@@ -12724,6 +12765,10 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--account-cache-scope")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkAccountCacheScope(root, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--plugin-reload-expired-account")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkPluginReloadExpiredAccount(root, content) ? 0 : 1;
     }
     if (application.arguments().contains("--album-scroll-rail")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
