@@ -1,9 +1,13 @@
 #include "PluginControl.h"
 #include "BridgeProcess.h"
+#include <QCoreApplication>
 #include <QDir>
 #include <QEventLoop>
 #include <QJsonDocument>
+#include <QThread>
 #include <QTimer>
+#include <QVector>
+#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -116,7 +120,60 @@ void run(QObject *context, const QString &root, QJsonObject request, Reply reply
 #endif
 }
 
+namespace {
+int blockingDepth = 0;
+quint64 nextBlockingListenerId = 0;
+struct BlockingListener {
+    quint64 id = 0;
+    std::function<void()> callback;
+};
+QVector<BlockingListener> blockingListeners;
+
+bool isMainThread() {
+    const auto *app = QCoreApplication::instance();
+    return !app || QThread::currentThread() == app->thread();
+}
+}
+
+int synchronousBlockingDepth() {
+    return blockingDepth;
+}
+
+std::function<void()> onSynchronousBlockingCleared(std::function<void()> callback) {
+    const auto id = ++nextBlockingListenerId;
+    blockingListeners.push_back({id, std::move(callback)});
+    return [id] {
+        blockingListeners.erase(
+            std::remove_if(blockingListeners.begin(), blockingListeners.end(),
+                           [id](const BlockingListener &item) { return item.id == id; }),
+            blockingListeners.end());
+    };
+}
+
+BlockingScope::BlockingScope() {
+    if (isMainThread()) {
+        m_counted = true;
+        ++blockingDepth;
+    }
+}
+
+BlockingScope::~BlockingScope() {
+    if (!m_counted) {
+        return;
+    }
+    --blockingDepth;
+    if (blockingDepth == 0) {
+        const auto snapshot = blockingListeners;
+        for (const auto &listener : snapshot) {
+            if (listener.callback) {
+                listener.callback();
+            }
+        }
+    }
+}
+
 QJsonObject runSynchronously(const QString &root, QJsonObject request, QString &error) {
+    BlockingScope blocking;
     QEventLoop wait;
     QJsonObject result;
     bool completed = false;

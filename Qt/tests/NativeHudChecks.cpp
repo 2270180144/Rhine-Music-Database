@@ -1,4 +1,6 @@
 #include "PluginTestPackage.h"
+#include "HitsGate.h"
+#include "PluginControl.h"
 #include "DspSettings.h"
 #include <QEventLoop>
 #include "NativeHud.h"
@@ -11557,8 +11559,10 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
                          [&] { packageRequested = true; });
         const auto action = getHit(hud.hits, "plugin:import-package")["action"].toString();
         hud.action(action);
+        const auto immediate = packageRequested;
+        QCoreApplication::processEvents();
         ok &= record("plugin package import action",
-                     packageRequested && !hasAction(hud.hits, "plugin:import") &&
+                     !immediate && packageRequested && !hasAction(hud.hits, "plugin:import") &&
                          hasAction(hud.hits, "plugin:refresh"));
     }
     ok &= record("plugin reload", checkPluginReload(root, content));
@@ -12893,6 +12897,139 @@ bool checkPlaybackFollowGuard(Host &host, const QJsonObject &content) {
 }
 
 #ifdef RHINE_HUD_REGRESSION_TEST_MAIN
+/** 插件安装与同步阻塞链路：阻塞作用域仅主线程计数、解除后按最新值发布、动作延迟出输入栈。 */
+bool checkPluginInstallDeferral(const QString &root, const QJsonObject &content) {
+    if (PluginControl::synchronousBlockingDepth() != 0) {
+        qCritical() << "阻塞深度初始值不是 0：" << PluginControl::synchronousBlockingDepth();
+        return false;
+    }
+    int clearedCount = 0;
+    auto disconnect = PluginControl::onSynchronousBlockingCleared([&] { ++clearedCount; });
+    {
+        PluginControl::BlockingScope outer;
+        if (PluginControl::synchronousBlockingDepth() != 1 || clearedCount != 0) {
+            qCritical() << "进入外层阻塞作用域后状态异常";
+            return false;
+        }
+        {
+            PluginControl::BlockingScope inner;
+            if (PluginControl::synchronousBlockingDepth() != 2 || clearedCount != 0) {
+                qCritical() << "嵌套阻塞作用域深度不是 2";
+                return false;
+            }
+        }
+        if (PluginControl::synchronousBlockingDepth() != 1 || clearedCount != 0) {
+            qCritical() << "退出内层后不应触发归零回调";
+            return false;
+        }
+    }
+    if (PluginControl::synchronousBlockingDepth() != 0 || clearedCount != 1) {
+        qCritical() << "退出外层后深度应归零并恰好触发一次归零回调：" << clearedCount;
+        return false;
+    }
+    disconnect();
+    {
+        PluginControl::BlockingScope again;
+    }
+    if (clearedCount != 1) {
+        qCritical() << "取消订阅后不应再收到归零回调";
+        return false;
+    }
+
+    HitsGate gate;
+    if (!gate.submit(QVariantList{1}, false) || gate.value() != QVariantList{1}) {
+        qCritical() << "空闲时首个命中应当立即发布";
+        return false;
+    }
+    if (gate.submit(QVariantList{1}, false)) {
+        qCritical() << "空闲时相同命中不应重复发布";
+        return false;
+    }
+    if (!gate.submit(QVariantList{2}, false) || gate.value() != QVariantList{2}) {
+        qCritical() << "空闲时新命中应当立即发布";
+        return false;
+    }
+
+    // 阻塞期 A(2) -> B(3) -> C(4)，解除阻塞时传入新帧 D(5)：必须直接发布最新 D，而非过期 C。
+    {
+        PluginControl::BlockingScope blocking;
+        if (gate.submit(QVariantList{3}, PluginControl::synchronousBlockingDepth() > 0) ||
+            gate.submit(QVariantList{4}, PluginControl::synchronousBlockingDepth() > 0)) {
+            qCritical() << "阻塞期间不得发布命中";
+            return false;
+        }
+        if (!gate.pending() || gate.value() != QVariantList{2}) {
+            qCritical() << "阻塞期间应暂存待发布命中且不改已发布值";
+            return false;
+        }
+    }
+    if (!gate.submit(QVariantList{5}, false) || gate.value() != QVariantList{5} || gate.pending()) {
+        qCritical() << "解除阻塞并传入新命中时应发布最新入参而非过期暂存值";
+        return false;
+    }
+    if (gate.submit(QVariantList{5}, false)) {
+        qCritical() << "发布新值后相同命中不应重复发布";
+        return false;
+    }
+
+    // 阻塞期 A(5) -> B(6) -> A(5)：回到已发布值后待发布项作废，flush() 不得补发。
+    {
+        PluginControl::BlockingScope blocking;
+        if (gate.submit(QVariantList{6}, true) || gate.submit(QVariantList{5}, true)) {
+            qCritical() << "A->B->A 阻塞期间不得发布";
+            return false;
+        }
+        if (gate.pending()) {
+            qCritical() << "回到已发布值后不应残留待发布项";
+            return false;
+        }
+    }
+    if (gate.flush() || gate.value() != QVariantList{5}) {
+        qCritical() << "A->B->A 解除阻塞后 flush() 不得补发";
+        return false;
+    }
+
+    // 阻塞期静帧场景 A(5) -> B(7)，无新帧步进时靠 flush() 补发一次。
+    {
+        PluginControl::BlockingScope blocking;
+        if (gate.submit(QVariantList{7}, true)) {
+            qCritical() << "A->B 阻塞期间不得发布";
+            return false;
+        }
+    }
+    if (!gate.flush() || gate.value() != QVariantList{7} || gate.pending()) {
+        qCritical() << "静帧解除阻塞后 flush() 应补发阻塞期最新命中";
+        return false;
+    }
+    if (gate.flush()) {
+        qCritical() << "flush() 补发后再次 flush() 不得重复发布";
+        return false;
+    }
+
+    // 验证插件管理与导入动作均脱离当前 action() 调用栈执行。
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    Glyphs glyphs(root);
+    NativeHud hud(&host, &glyphs, &music, {});
+    bool packageRequested = false;
+    QObject::connect(&hud, &NativeHud::pluginPackageRequested, &hud, [&] { packageRequested = true; });
+    hud.action(QStringLiteral("plugin:import-package"));
+    if (packageRequested) {
+        qCritical() << "plugin:import-package 不得在 action() 内同步触发";
+        return false;
+    }
+    hud.action(QStringLiteral("plugins"));
+    if (hud.modal == QStringLiteral("plugins")) {
+        qCritical() << "plugins 动作不得在 action() 内同步切模态";
+        return false;
+    }
+    QCoreApplication::processEvents();
+    if (!packageRequested || hud.modal != QStringLiteral("plugins")) {
+        qCritical() << "事件循环轮转后应完成延迟的插件动作";
+        return false;
+    }
+    return true;
+}
 int main(int argc, char **argv) {
     // Windows 的 Qt 日志可能只送到调试器，回归失败必须输出到 CTest 标准错误。
     qInstallMessageHandler([](QtMsgType type, const QMessageLogContext &context, const QString &message) {
@@ -13015,6 +13152,10 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--plugin-reload-archive-preservation")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkPluginReloadArchivePreservation(root, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--plugin-install-deferral")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkPluginInstallDeferral(root, content) ? 0 : 1;
     }
     if (application.arguments().contains("--album-scroll-rail")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();

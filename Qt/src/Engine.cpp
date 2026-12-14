@@ -9,6 +9,7 @@
 #include "DiscGeometry.h"
 #include "MusicData.h"
 #include "MusicDiscover.h"
+#include "PluginControl.h"
 #include "RhiScene.h"
 #ifdef Q_OS_WIN
 #include "WindowsRoundedCorners.h"
@@ -146,6 +147,20 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
 #endif
     connect(&host, &Host::pluginInstallFinished, this, [this] {
         QTimer::singleShot(0, this, &Engine::startNextPluginImport);
+    });
+    m_disconnectBlockingCleared = PluginControl::onSynchronousBlockingCleared([owner = QPointer(this)] {
+        if (!owner) {
+            return;
+        }
+        QTimer::singleShot(0, owner, [owner] {
+            if (!owner || PluginControl::synchronousBlockingDepth() > 0) {
+                return;
+            }
+            if (owner->m_hitsGate.flush()) {
+                owner->m_hits = owner->m_hitsGate.value();
+                emit owner->hitsChanged();
+            }
+        });
     });
     connect(&app->hud, &NativeHud::mvRequested, this, &Engine::mvRequested);
     connect(&app->hud, &NativeHud::songMvRequested, this, &Engine::songMvRequested);
@@ -313,6 +328,10 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
     }
 }
 Engine::~Engine() {
+    if (m_disconnectBlockingCleared) {
+        m_disconnectBlockingCleared();
+        m_disconnectBlockingCleared = {};
+    }
     timer.stop();
     mediaTimer.stop();
     m_archiveSpineTimer.stop();
@@ -3183,8 +3202,8 @@ void Engine::step(double seconds) {
         emit stateChanged();
     }
     auto hits = object["hits"].toArray().toVariantList();
-    if (hits != m_hits) {
-        m_hits = hits;
+    if (m_hitsGate.submit(hits, PluginControl::synchronousBlockingDepth() > 0)) {
+        m_hits = m_hitsGate.value();
         emit hitsChanged();
     }
     if (scene.isProfiling()) {
