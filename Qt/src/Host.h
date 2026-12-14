@@ -2,7 +2,6 @@
 #include "AudioPlayer.h"
 #include "PlatformFeatures.h"
 #include "PlaybackDiagnostics.h"
-#include "AppUpdater.h"
 #include <QCache>
 #include <QDeadlineTimer>
 #include <QImage>
@@ -10,7 +9,6 @@
 #include <QJsonArray>
 #include <QNetworkAccessManager>
 #include <QObject>
-#include "BridgeProcess.h"
 #include "PlaybackConnection.h"
 #include "storage/StorageCoordinator.h"
 #include "storage/CacheManager.h"
@@ -22,6 +20,8 @@
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
 #include "AppleTransitionPlan.h"
 #endif
+
+class MusicProviders;
 
 inline constexpr int CoverThumbnailDimension = 128;
 
@@ -70,9 +70,7 @@ class Host : public QObject {
     QString importPluginPackage(const QUrl &url);
     void confirmPluginInstall();
     void cancelPluginInstall();
-    bool pluginInstallPending() const {
-        return bool(m_pluginStaging);
-    }
+    bool pluginInstallPending() const;
     QJsonObject pluginCatalog() const;
     void reloadPlugins();
     // v2 凭据封装：按 provider 隔离 cookie 与 secretState；旧扁平 jar 在加载时迁移。
@@ -142,7 +140,6 @@ class Host : public QObject {
     PlaybackDiagnostics playbackDiagnostics;
     void enablePlaybackDiagnostics(bool enabled);
     QJsonObject playbackSnapshot() const;
-    AppUpdater updater;
     QString root;
     bool offline;
     std::function<QJsonObject(QString, QJsonObject)> fixture;
@@ -207,16 +204,8 @@ class Host : public QObject {
     QHash<QString, QList<CoverWaiter>> coverFlights;
     QHash<QString, Entry> cache;
     QHash<QString, Work> flights;
-    QHash<QString, QString> pending;
     QQueue<QString> queue;
-    BridgeProcess child;
-#ifdef Q_OS_WIN
-    quint64 m_bridgeGeneration = 0;
-    void resolveBridgeProxy(const QJsonObject &message);
-#endif
     std::unique_ptr<AudioPlayer> audio;
-    std::unique_ptr<QTemporaryDir> temporary;
-    QByteArray buffer;
     QString mediaTitle, mediaArtist, mediaAlbum;
     /// 播放模式（off/all/one/shuffle）；播放服务在每次上报前同步，供系统媒体控件读取。
     QString mediaMode;
@@ -233,58 +222,13 @@ class Host : public QObject {
     quint64 imageCacheGeneration = 0;
     mutable qint64 lastMediaUpdate = 0;
     QNetworkAccessManager network;
-    QJsonObject m_pluginCatalog;
-    QJsonObject m_pluginRuntimeProblems;
-    QJsonObject m_marketComparisons;
-    QJsonObject m_preparedPlugin;
-    std::unique_ptr<QTemporaryDir> m_pluginStaging;
-    std::unique_ptr<QLockFile> m_pluginStageLease;
-    QJsonArray marketplacePlugins;
-    QString marketplaceStatus;
-    QString marketplaceCompatibilityNotice;
-    bool marketplaceLoading = false;
-    bool marketplaceInstalling = false;
-    QString marketplaceInstallId;
-    QString marketplaceInstallFile;
-    int marketplaceInstallFilesDone = 0;
-    int marketplaceInstallFilesTotal = 0;
-    qint64 marketplaceInstallBytes = 0;
-    qint64 marketplaceInstallFileBytes = 0;
-    qint64 marketplaceInstallFileTotal = 0;
-    qint64 marketplaceInstallStartedAt = 0;
-    qint64 marketplaceInstallLastEmit = 0;
-    double marketplaceInstallSpeed = 0;
-    double marketplaceInstallProgress = 0;
-    void updateMarketplaceInstallProgress(bool force = false);
-    QString pluginRoot() const;
-    QJsonObject pluginControlRequest(const QString &control) const;
-    void refreshPluginCatalog(bool reloadService = false);
-    void updateMarketplaceComparisons();
-    QString beginPluginInstall(const QString &id = {});
-    void preparePlugin(QString source, QString kind, QString origin, const QJsonObject &expected = {});
-    void finishPluginInstall(const QString &error);
-    QString pluginDirectory(const QString &id) const;
-    QString pluginProblem(const QString &id) const;
     void markPluginRuntimeFailure(const QString &id, const QString &reason);
-    QJsonArray installedPluginManifests() const;
-    QStringList disabledPlugins() const;
-    bool writeDisabledPlugins(const QStringList &disabled);
-    QString marketplaceUrl() const;
-    void readMarketplaceJson(const QUrl &url,
-                             std::function<void(const QJsonDocument &, const QString &)> done,
-                             std::function<bool(const QJsonDocument &)> prefersHistory = {});
-    void downloadPluginPackage(const QList<QUrl> &urls, const QString &path, qint64 size,
-                               const QByteArray &sha256, bool useMirrors, QDeadlineTimer deadline, TextReply done);
     mutable QCache<QString, QImage> images{32 * 1024};
     mutable QCache<QString, QImage> thumbnailImages{8 * 1024};
     qint64 lastStart = 0;
     QHash<QString, qint64> blockedUntil;
-    QJsonObject cookiesFor(const QString &provider) const;
-    QString variantFor(const QString &provider) const;
-    void setCookiesFor(const QString &provider, const QJsonObject &cookies);
-    QJsonObject secretsFor(const QString &provider) const;
-    void setSecretsFor(const QString &provider, const QJsonObject &secrets);
     QJsonObject cookieSlice(const QString &provider) const;
+    QString variantFor(const QString &provider) const;
     QString provider;
     QString providerVariant = "standard";
     QString active;
@@ -300,6 +244,7 @@ class Host : public QObject {
     mutable QHash<QString, QString> remotePreferences;
     bool playbackOnly = false;
     int diagnosticRequestSerial = 0;
+    std::unique_ptr<MusicProviders> m_musicProviders;
     void pump();
     void dispatchRequest(const QString &key);
     void clearLegacyMetadata(StorageCoordinator::Completion done);

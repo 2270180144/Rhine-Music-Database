@@ -1,4 +1,5 @@
 #include "NativeHud.h"
+#include "PlaybackCapabilities.h"
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
 #endif
@@ -8,6 +9,7 @@
 #include "PlatformFeatures.h"
 #include "PlayerBar.h"
 #include "ProviderRegistry.h"
+#include "ToolbarIcons.h"
 #include <QDebug>
 #include <QColor>
 #include <QImage>
@@ -480,8 +482,7 @@ QRectF NativeHud::modalBounds(double width) const {
     if (modal == "sleep-timer") {
         constexpr double menuWidth = 356.;
         constexpr double menuHeight = 338.;
-        const double lyricsX = width - (PlatformFeatures::MusicVideo ? 490. : 470.);
-        const double anchorX = lyricsX - 58.;
+        const double anchorX = width - PlayerBar::sleepTimerAnchorOffset(PlatformFeatures::MusicVideo);
         const double left = std::clamp(anchorX - menuWidth / 2., 24., std::max(24., width - menuWidth - 24.));
         const double top = std::max(24., desktopPlayerTop() - 16. - menuHeight);
         return {left, top, menuWidth, menuHeight};
@@ -628,12 +629,12 @@ QJsonObject NativeHud::sourceState() const {
         {"interfaceScale", m_interfaceScale},
         {"textScale", textScale()},
         {"reduced", reduced},
-        {"settingsSearchRect",
-         desktopSettingsOpen() ? rect(desktopSettingsSearchRect()) : QJsonValue(QJsonValue::Null)},
+        {"settingsSearchRect", desktopSettingsOpen() && showSettingsSearch()
+                                   ? rect(desktopSettingsSearchRect())
+                                   : QJsonValue(QJsonValue::Null)},
         {"settingsSearchText", m_settingsSearch},
-        {"settingsSearchFocus",
-         categorizedSettingsOpen() && !closing && !shortcutSettingsVisible() &&
-             m_settingsFocus == "settings:search"},
+        {"settingsSearchFocus", categorizedSettingsOpen() && !closing && !shortcutSettingsVisible() &&
+                                    m_settingsFocus == "settings:search"},
         {"shortcutSettingsVisible", shortcutSettingsVisible()},
         {"shortcutSettingsOpacity", m_shortcutSettingsMotion.opacity},
         {"archiveMaskStrength", archiveMaskStrength},
@@ -857,7 +858,8 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         stopSettingsFlick();
         stopCompactFlick();
     }
-    const bool settingsLayoutChanged = modal == "settings" && m_responsive.compact() != (stageWidth < 1080.);
+    const bool settingsLayoutChanged =
+        (modal == "settings" || modal == "tuning") && m_responsive.compact() != (stageWidth < 1080.);
     if (settingsLayoutChanged) {
         rememberSettingsPage();
         setExpandedPreference({});
@@ -875,7 +877,9 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     }
     m_responsive.resize(stageWidth, windowWidth);
     if (settingsLayoutChanged) {
-        settingsScroll = m_settingsSearch.trimmed().isEmpty() ? settingsOffsets().value(m_settingsCategory) : 0.;
+        settingsScroll = modal != "tuning" && m_settingsSearch.trimmed().isEmpty()
+                             ? settingsOffsets().value(m_settingsCategory)
+                             : 0.;
     }
     const bool compactLayout = m_responsive.compact();
     const auto appliedScale = compactLayout || next["mode"] == "boot" ? 1. : m_interfaceScale;
@@ -1042,15 +1046,15 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
                 playerPanel(0, 0, width);
             } else if (modal == "discover") {
                 discoverPanel(0, 0, width);
-            } else if (modal == "settings") {
+            } else if (modal == "settings" || modal == "tuning") {
                 advanceSettingsFlick(time);
                 prepareCompactSettings();
             } else if (modal == "quality") {
                 qualityPanel(0, 0, width);
             } else if (modal == "audio-cache") {
                 audioCachePanel(0, 0, width);
-            } else if (!modal.isEmpty() && modal != "search" && modal != "saved" &&
-                       modal != "plugins" && modal != "plugin-detail") {
+            } else if (!modal.isEmpty() && modal != "search" && modal != "saved" && modal != "plugins" &&
+                       modal != "plugin-detail") {
                 m_responsive.setAuxiliary(auxiliaryContent());
             } else if (modal.isEmpty() && frame["mode"] == "detail" && !commentsMode &&
                        !m_music->current.isEmpty()) {
@@ -1522,7 +1526,8 @@ void NativeHud::archiveMask(double width) {
 void NativeHud::brand() {
     const auto name = m_music->libraryName();
     const auto top = 115.425 - 40 * (textScale() - 1);
-    const auto available = std::min(720.0, width * 0.45);
+    // 窄横屏给右侧工具栏保留空间，长标题仍按原有方式滚动或截断。
+    const auto available = std::min({720., width * .45, width - 789.});
     const auto measured = m_glyphs->width(name, 44, "bold");
     if (m_archiveAlbumTitle != name) {
         m_archiveAlbumTitle = name;
@@ -1578,16 +1583,70 @@ double NativeHud::navigationLeft(double width) {
     return width - 789;
 }
 void NativeHud::navigation(double width) {
-    const auto x = navigationLeft(width) + 210;
-    if (m_music->isLocal()) {
-        control("文件夹管理 ＋", x - 210, 118, 184, "discover");
-    } else if (!m_music->isSiren()) {
-        control("发现音乐 ↗", x - 210, 118, 184, "discover");
+    struct Item {
+        QString action, label, icon;
+        bool iconOnly = false;
+        double width = 24.;
+    };
+    QList<Item> items;
+    const bool local = m_music->isLocal();
+    if (local || !m_music->isSiren()) {
+        items.append({"discover", local ? "文件夹管理" : "发现音乐", ToolbarIcons::binoculars});
     }
-    control("音乐检索  /", x, 118, 184, "search");
-    control(m_music->isLocal() ? "本地曲库" : (m_music->isSiren() ? "＋ 塞壬曲库" : "＋ 我的音乐"), x + 200,
-            118, 184, "saved");
-    control(m_host->updater.available() ? "设置 · 更新" : "设置", x + 400, 118, 120, "settings");
+    items.append(
+        {"saved", local ? "本地曲库" : (m_music->isSiren() ? "塞壬曲库" : "我的音乐"), ToolbarIcons::books});
+    if (PlaybackCapabilities::tuningAvailable()) {
+        items.append({"tuning", "声学调音", ToolbarIcons::waveform});
+    }
+    items.append({"search", "音乐检索", ToolbarIcons::search, true});
+#if RHINE_UPDATER
+    const bool update = m_updater.available();
+#else
+    constexpr bool update = false;
+#endif
+    items.append({"settings", update ? "设置 · 更新" : "设置", ToolbarIcons::settings, true});
+
+    // 按内容确定宽度，右侧贴齐资料区边距。图标按钮与文字按钮共享同一条中心线。
+    constexpr double gap = 42., padding = 16., center = 145.;
+    const double font = std::min(20., 24. / textScale());
+    double x = width - 76. - gap * (items.size() - 1);
+    for (auto &item : items) {
+        if (!item.iconOnly) {
+            item.width += 9. + m_glyphs->width(item.label, font, "demibold");
+        }
+        x -= item.width;
+    }
+    for (const auto &item : std::as_const(items)) {
+        if (m_contentSink) {
+            m_contentSink->action(item.label, item.action);
+            continue;
+        }
+        hits.append(QJsonObject{{"x", x - padding},
+                                {"y", center - 25.},
+                                {"width", item.width + 2 * padding},
+                                {"height", 50.},
+                                {"action", item.action},
+                                {"label", item.label},
+                                {"toolbar", true}});
+        if (item.action == "search") {
+            auto tint = ink();
+            for (int i = -6; i <= 6; ++i) {
+                tint[3] = .30 * (1. - std::abs(i) / 7.);
+                fill(x - gap / 2., center + 2 * i - 1., 1., 2., tint);
+            }
+        }
+        save();
+        translate(x, center - 12.);
+        op({"fill-path", item.icon, ink()});
+        restore();
+        if (!item.iconOnly) {
+            centeredText(item.label, x + 33., center, font, "demibold", false);
+        } else if (item.action == "settings" && update) {
+            op({"ellipse", dark ? QJsonArray{.95, .68, .21, 1} : QJsonArray{.5, .34, 0., 1}, x + 24.,
+                center - 17., 7., 7.});
+        }
+        x += item.width + gap;
+    }
 }
 double NativeHud::footerCaptionTop() const {
     return desktopPlayerTop() - 17. - 10 * (textScale() - 1);

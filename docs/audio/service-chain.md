@@ -2,7 +2,7 @@
 
 本文描述音频从插件取源、经传输与解码、格式协商与重采样，到系统音频设备完成输出的完整链路。覆盖控制面、数据面、观测面以及平台差异。插件 manifest/descriptor 与适配细节见 [MusicBridge/plugins/sdk/README.md](../../MusicBridge/plugins/sdk/README.md)。
 
-默认路径：
+以下为桌面 Qt FFmpeg 解码路径。Apple 默认音乐播放走 AVPlayer。设置项按[播放能力](../../Qt/src/PlaybackCapabilities.h)选择，设备和曲目限制仍由后端检查。
 
 ```
 插件 playback（worker/Node）→ 可播放 URL
@@ -61,7 +61,7 @@ RhineMusicDatabase (GUI)          RhinePlaybackService (helper)             Musi
 
 ### 2.2 IPC 协议
 
-- 协议版本 `PlaybackConnection::ProtocolVersion = 3`（`Qt/src/PlaybackConnection.h:14`）。
+- 协议版本由 [PlaybackConnection::ProtocolVersion](../../Qt/src/PlaybackConnection.h) 定义，当前为 6。
 - 帧格式为 compact JSON + `\n`；服务端和 GUI 端的读写缓冲上限均为 64 MiB，超限直接断开（`Qt/src/PlaybackService.cpp:148-177`、`Qt/src/PlaybackConnection.cpp:151-156`）。
 - 同步 `call` 默认 5 s 超时；异步 `request` 30 s，`host.request` 例外（`Qt/src/PlaybackConnection.h:18-20`、`Qt/src/PlaybackConnection.cpp:101-119`）。
 - 服务方法分四类：

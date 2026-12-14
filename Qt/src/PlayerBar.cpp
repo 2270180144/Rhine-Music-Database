@@ -1,4 +1,5 @@
 #include "PlayerBar.h"
+#include "PlayerIcons.h"
 #include "GlassPlayerBar.h"
 #include <QJsonObject>
 #include <algorithm>
@@ -59,6 +60,9 @@ void appendFavoriteIcon(QJsonArray &commands, QPointF center, bool liked, const 
 }
 
 namespace {
+constexpr double ModeOffset = 380.;
+constexpr double AccessorySpacing = 55.;
+
 QString clock(double milliseconds) {
     const auto seconds = int(std::max(0.0, milliseconds) / 1000);
     return QString::number(seconds / 60).rightJustified(2, '0') + ":" +
@@ -262,30 +266,29 @@ void favorite(Painter &paint, const State &state, double x, double y) {
     }
 }
 
+void icon(Painter &paint, const QString &path, double x, double y, bool activeTimer = false) {
+    auto &commands = paint.drawing.commands;
+    commands.append(QJsonArray{"save"});
+    commands.append(QJsonArray{"translate", x, y});
+    if (activeTimer) {
+        commands.append(QJsonArray{"scale", .82, .82});
+    }
+    commands.append(QJsonArray{"fill-path", path, activeTimer ? paint.amber : paint.ink});
+    commands.append(QJsonArray{"restore"});
+}
+
 void playbackMode(Painter &paint, const State &state, double x, double y) {
-    paint.drawing.commands.append(QJsonArray{"save"});
-    paint.drawing.commands.append(QJsonArray{"translate", x, y});
     QString label;
     if (state.mode == "shuffle") {
         label = "随机播放";
-        paint.path("M -12 -8 L -6 -8 L 6 8 L 12 8 M 8 4 L 12 8 L 8 12 "
-                   "M -12 8 L -6 8 L 6 -8 L 12 -8 M 8 -12 L 12 -8 L 8 -4",
-                   paint.ink);
+        icon(paint, PlayerIcons::shuffle, x, y);
     } else if (state.mode == "all" || state.mode == "one") {
         label = state.mode == "one" ? "单曲循环" : "列表循环";
-        paint.path("M -11 3 L -11 -6 L -7 -9 L 11 -9 M 7 -13 L 11 -9 L 7 -5 "
-                   "M 11 -3 L 11 6 L 7 9 L -11 9 M -7 5 L -11 9 L -7 13",
-                   paint.ink);
-        if (state.mode == "one") {
-            paint.centeredLabel("1", {0, 0}, 12, "demibold");
-        }
+        icon(paint, state.mode == "one" ? PlayerIcons::repeatOne : PlayerIcons::repeat, x, y);
     } else {
         label = "顺序播放";
-        paint.path("M -12 -8 L -3 -8 M -12 0 L -3 0 M -12 8 L -3 8 "
-                   "M 2 0 L 12 0 M 7 -5 L 12 0 L 7 5",
-                   paint.ink);
+        icon(paint, PlayerIcons::sequence, x, y);
     }
-    paint.drawing.commands.append(QJsonArray{"restore"});
     paint.hit({x - 24, y - 24, 48, 48}, "player:mode", label + "，点击切换播放模式");
 }
 
@@ -293,18 +296,7 @@ void sleepTimer(Painter &paint, const State &state, double x, double y) {
     const bool waitingTrack = state.sleepTimerWaitingTrack;
     const bool countdown = state.sleepTimerActive && !waitingTrack && !state.sleepTimerLabel.isEmpty();
     const bool active = waitingTrack || countdown;
-    const auto &handColor = active ? paint.amber : paint.ink;
-    paint.drawing.commands.append(QJsonArray{"save"});
-    paint.drawing.commands.append(QJsonArray{"translate", x, active ? y - 9. : y});
-    if (active) {
-        paint.drawing.commands.append(QJsonArray{"scale", 0.82, 0.82});
-    }
-    // 顶部按钮、右上侧按柄与八角倒角表盘，延续播放栏细线直角语言。
-    paint.path("M -3 -12 L 3 -12 M 0 -12 L 0 -9 M 6 -9 L 9 -12 "
-               "M -4 -9 L 4 -9 L 9 -4 L 9 5 L 4 10 L -4 10 L -9 5 L -9 -4 Z",
-               paint.ink);
-    paint.path("M 0 1 L 0 -5 M 0 1 L 4 3", handColor);
-    paint.drawing.commands.append(QJsonArray{"restore"});
+    icon(paint, PlayerIcons::timer, x, active ? y - 9. : y, active);
     if (waitingTrack) {
         // 定时已到、等待当前歌曲播完：使用卫戍协议风格的三点错峰跳动省略号，避免与歌曲剩余时间混淆。
         constexpr double dotSize = 3.6;
@@ -337,7 +329,7 @@ void sleepTimer(Painter &paint, const State &state, double x, double y) {
 }
 
 void lyrics(Painter &paint, const State &state, double x, double y) {
-    paint.centeredLabel("词", {x, y}, 19, "regular");
+    icon(paint, state.lyricsActive ? PlayerIcons::quoteFill : PlayerIcons::quote, x, y);
     if (state.hasTrack) {
         paint.hit({x - 24, y - 24, 48, 48}, "player:lyrics", "当前歌曲歌词");
     }
@@ -393,17 +385,19 @@ void paintControls(Painter &paint, const State &state, const QRectF &row, double
     const auto clearsTransport = [transportRight](double x, double halfWidth) {
         return x - halfWidth >= transportRight + 12.;
     };
-    const auto lyricsX = row.right() - (state.musicVideo ? 490 : 470);
-    const bool sleepFits = clearsTransport(lyricsX - 58, 26.);
+    const double modeX = row.right() - ModeOffset;
+    const double mvX = modeX - AccessorySpacing;
+    const double lyricsX = state.musicVideo ? mvX - AccessorySpacing : mvX;
+    const double timerX = row.right() - sleepTimerAnchorOffset(state.musicVideo);
+    const bool sleepFits = clearsTransport(timerX, 26.);
     const bool lyricsFits = clearsTransport(lyricsX, 24.);
-    const auto mvX = row.right() - 435;
     const bool mvFits = !state.musicVideo || clearsTransport(mvX, 24.);
     const auto movie = [&](double x, double y) {
-        paint.centeredLabel("MV", {x, y}, 15, "regular");
+        icon(paint, state.musicVideoActive ? PlayerIcons::musicTvFill : PlayerIcons::musicTv, x, y);
         paint.hit({x - 24, y - 24, 48, 48}, "player:mv", "打开 MV 播放窗口");
     };
     if (sleepFits) {
-        sleepTimer(paint, state, lyricsX - 58, centerY);
+        sleepTimer(paint, state, timerX, centerY);
     }
     if (lyricsFits) {
         lyrics(paint, state, lyricsX, centerY);
@@ -411,7 +405,7 @@ void paintControls(Painter &paint, const State &state, const QRectF &row, double
     if (state.musicVideo && mvFits) {
         movie(mvX, centerY);
     }
-    playbackMode(paint, state, row.right() - 380, centerY);
+    playbackMode(paint, state, modeX, centerY);
     const int hidden = int(!sleepFits) + int(!lyricsFits) + int(!mvFits);
     if (!hidden) {
         return;
@@ -450,6 +444,11 @@ void paintControls(Painter &paint, const State &state, const QRectF &row, double
     paint.drawing.overflowCommands.swap(paint.drawing.commands);
     paint.drawing.commands.swap(barCommands);
 }
+}
+
+/** 右侧定时停止按钮中心距播放栏右边缘的水平偏移；缺少可选图标时自动向左补位后的位置。 */
+double sleepTimerAnchorOffset(bool musicVideo) {
+    return ModeOffset + (musicVideo ? 3 : 2) * AccessorySpacing;
 }
 
 /** 共用歌曲信息、图标和命中坐标，外壳与进度条由各主题组合。 */

@@ -2,7 +2,6 @@
 #include "LyricsController.h"
 #include "PlaybackQueue.h"
 #include "PlaybackReporter.h"
-#include "SentryPlaybackFailure.h"
 #include <QElapsedTimer>
 #include <QString>
 #include <memory>
@@ -34,7 +33,7 @@ class MusicPlayer : public QObject {
     /// 按钮图标与点击动作必须按同一意图判断，否则缓冲期间点「暂停」会发出恢复命令。
     bool playIntent() const;
     void toggle();
-    void setPaused(bool paused);
+    void setPaused(bool paused, bool manual = false, bool toggleIntent = false);
     /// 加载中按过暂停：加载完成后要保持暂停，任务栏「暂停加载」靠它判断是否已生效。
     /// 服务模式下暂停意图由服务持有，本地字段不会随快照更新，必须读快照里的
     /// preparingPlayback，否则「暂停加载」永远算不生效。
@@ -119,8 +118,6 @@ class MusicPlayer : public QObject {
 #else
     bool m_receivedSnapshot = false;
 #endif
-    QString m_playAttemptId;
-    QElapsedTimer m_playAttemptClock;
     QString m_remoteCover;
 #ifdef Q_OS_IOS
     std::unique_ptr<QObject> m_playbackBackgroundTask;
@@ -133,7 +130,13 @@ class MusicPlayer : public QObject {
                  const QJsonObject &adoptedAudio = {}, const QString &previousTrackIdentity = {});
     QString effectivePlaybackQuality() const;
     void finishOnlinePlayback(const QJsonObject &track, const QJsonObject &audio, bool reload = false);
-    void fail(QString error, RhineSentry::PlaybackFailure failure = {});
+    enum class FailureReason { LocalAccess, LocalLoad, OnlineLoad, Provider, MissingSource, Backend };
+    void fail(QString error, FailureReason reason, const QJsonObject &details = {});
+#if RHINE_SENTRY
+    QString m_playAttemptId;
+    QElapsedTimer m_playAttemptClock;
+    void reportFailure(FailureReason reason, const QJsonObject &details) const;
+#endif
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     bool m_appleTransitionsEnabled = false;
     bool m_appleTransitionAttempted = false;

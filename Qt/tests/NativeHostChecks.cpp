@@ -1,7 +1,10 @@
 #include "Host.h"
 #include "AppStorage.h"
+#include "AccountService.h"
+#include "PluginControl.h"
 #include "PluginInstaller.h"
 #include "PluginMarketRelease.h"
+#include "PluginMarketSource.h"
 #include "PluginTestPackage.h"
 #include "ProviderRegistry.h"
 #include <QCoreApplication>
@@ -20,10 +23,10 @@ bool runIOSBridgeChecks(const QString &root);
 #endif
 
 namespace {
-bool waitFor(const std::function<bool()> &ready) {
+bool waitFor(const std::function<bool()> &ready, int timeoutMs = 2000) {
     QElapsedTimer elapsed;
     elapsed.start();
-    while (!ready() && elapsed.elapsed() < 2000) {
+    while (!ready() && elapsed.elapsed() < timeoutMs) {
         QCoreApplication::processEvents();
         QThread::msleep(1);
     }
@@ -41,7 +44,8 @@ QJsonObject marketAsset(const QString &name, const QByteArray &bytes) {
 
 bool checkMarketReleaseCompatibility() {
     using namespace PluginMarketRelease;
-    const QJsonArray assets{QJsonObject{{"name", "fixture-1.0.0.rhineplugin"}}};
+    const PluginMarketSource source{QUrl(PluginMarketSource::defaultUrl())};
+    const QJsonArray assets{marketAsset("fixture-1.0.0.rhineplugin", "fixture")};
     const QJsonObject latest{{"tag_name", "v2.0.0"}, {"assets", assets},
                              {"body", "Minimum client version: v2.0.0\r\n\r\nSDK commit: fixture"}};
     const QJsonObject proxyLatest{{"tag", "v2.0.0"}, {"files", assets}, {"body", latest["body"]}};
@@ -50,9 +54,6 @@ bool checkMarketReleaseCompatibility() {
     };
     auto withoutPackage = historical("v1.15.0", "Minimum client version: v1.3.25");
     withoutPackage["assets"] = QJsonArray{QJsonObject{{"name", "index.json"}}};
-    const auto hasPackage = [&assets](const QJsonObject &release) {
-        return release["assets"].toArray() == assets;
-    };
     auto draft = historical("v1.12.0", "Minimum client version: v1.3.25");
     draft["draft"] = true;
     auto prerelease = historical("v1.11.0", "Minimum client version: v1.3.25");
@@ -77,8 +78,8 @@ bool checkMarketReleaseCompatibility() {
                     !canUseLatest(latest, v140, true) &&
                     canUseLatest(latest, version("1.4.0-dev"), true) &&
                     canUseLatest(latest, version({}), true) &&
-                    newestCompatible(history, v140, latestRelease, true, hasPackage)["tag_name"] == "v1.10.0" &&
-                    newestCompatible(history, version("1.3.24"), latestRelease, true, hasPackage).isEmpty() &&
+                    source.newestCompatible(history, v140, latestRelease)["tag_name"] == "v1.10.0" &&
+                    source.newestCompatible(history, version("1.3.24"), latestRelease).isEmpty() &&
                     canUseLatest(firstRelease, version("1.3.25"), true) &&
                     !canUseLatest(firstRelease, version("1.3.24"), true) &&
                     !canUseLatest(firstRelease, version("1.3.25"), false);
@@ -132,7 +133,7 @@ bool checkLocalPluginPackage(Host &host) {
         qCritical() << "Incompatible ZIP was not rejected before confirmation" << failure;
         return false;
     }
-    const auto client = PluginInstaller::clientVersion();
+    const auto client = PluginControl::clientVersion();
     manifest.remove("requiresHost");
     manifest["requiresClient"] = client.isEmpty() ? QStringLiteral("=9999.0.0") : "=" + client;
     failure.clear();
@@ -250,7 +251,7 @@ bool runNativeHostChecks(const QString &root) {
     };
     const QByteArray javascript = "module.exports = { create() { return { dispatchNative() {} }; } };\n";
     const auto indexPath = market.filePath("files.json");
-    enum class IndexFixture { Missing, Valid, WrongDigest, Empty };
+    enum class IndexFixture { Missing, Valid, WrongDigest, MalformedDigest, Empty };
     const auto writeMarket = [&](const QString &version, const QByteArray &script, bool badDigest = false,
                                  IndexFixture indexFixture = IndexFixture::Missing) {
         auto manifest = fixtureManifest;
@@ -285,6 +286,9 @@ bool runNativeHostChecks(const QString &root) {
             auto indexAsset = marketAsset("index.json", indexBytes);
             if (indexFixture == IndexFixture::WrongDigest) {
                 indexAsset["digest"] = "sha256:" + QString(64, '0');
+            }
+            if (indexFixture == IndexFixture::MalformedDigest) {
+                indexAsset["digest"] = "sha256:truncated";
             }
             files.append(indexAsset);
         } else {
@@ -326,6 +330,7 @@ bool runNativeHostChecks(const QString &root) {
         return true;
     };
     ok &= checkIndexFallback(IndexFixture::WrongDigest, "1.0.1", "valid index with a mismatched digest");
+    ok &= checkIndexFallback(IndexFixture::MalformedDigest, "1.0.3", "malformed index digest");
     ok &= checkIndexFallback(IndexFixture::Empty, "1.0.2", "verified index with no packages");
     ok &= writeMarket("1.0.0", javascript, false, IndexFixture::Valid);
     marketplaceHost.refreshPluginMarketplace();
@@ -449,9 +454,13 @@ bool runNativeHostChecks(const QString &root) {
 
     // Cookie 按 provider 写入不同切片；旧代数的响应不能覆盖新登录。
     const auto available = ProviderRegistry::instance().ids();
-    if (available.size() >= 2) {
-        const auto first = available.at(0);
-        const auto second = available.at(1);
+    if (!available.contains("local") || !available.contains("siren")) {
+        qCritical() << "Core providers missing after plugin reload" << available;
+        return false;
+    }
+    {
+        const auto first = QStringLiteral("local");
+        const auto second = QStringLiteral("siren");
         Host scoped(root, true);
         scoped.setProvider(first);
         scoped.acceptCookies(R"(["alpha=one; Path=/"])", scoped.epoch, {}, first);
@@ -470,10 +479,33 @@ bool runNativeHostChecks(const QString &root) {
         scoped.acceptCookies(R"(["alpha=leak; Path=/"])", scoped.epoch, {}, second);
         ok &= Host::credentialCookies(scoped.credentials, first)["alpha"].toString() == "one";
         scoped.logout();
+        ok &= AccountService::hasStoredCredentials(scoped.credentials);
         ok &= Host::credentialCookies(scoped.credentials, first)["alpha"].toString() == "one";
         scoped.setProvider(first);
         scoped.logout();
         ok &= Host::credentialCookies(scoped.credentials, first).isEmpty();
+        ok &= !AccountService::hasStoredCredentials(scoped.credentials);
+#ifndef Q_OS_IOS
+        // 使用实际打包的 Worker，覆盖冷启动排队和运行中的第二次发送。只解析内存歌词。
+        scoped.offline = false;
+        for (const auto &marker : {QStringLiteral("cold"), QStringLiteral("warm")}) {
+            int replies = 0;
+            bool parsed = false;
+            scoped.requestJson("/local/lyrics", {{"content", "[00:01.00]" + marker}},
+                               [&](QJsonObject response, QString error) {
+                                   ++replies;
+                                   const auto doc = response["body"].toObject()["document"].toObject();
+                                   parsed = error.isEmpty() && doc["source"] == "local" &&
+                                            QJsonDocument(doc).toJson().contains(marker.toUtf8());
+                               });
+            if (!waitFor([&] { return replies > 0; }, 10000) || replies != 1 || !parsed) {
+                qCritical() << "Local lyrics round trip failed" << marker;
+                scoped.offline = true;
+                return false;
+            }
+        }
+        scoped.offline = true;
+#endif
     }
     qInfo() << "host check scoped" << ok;
 

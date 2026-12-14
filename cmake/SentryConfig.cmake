@@ -1,6 +1,5 @@
 include_guard()
 
-option(RHINE_ENABLE_SENTRY "Build the official Sentry SDK on supported platforms" ON)
 set(RHINE_SENTRY_DSN "" CACHE STRING "Default Sentry DSN (empty disables production reporting)")
 set(RHINE_SENTRY_ENVIRONMENT "" CACHE STRING "Default Sentry environment")
 

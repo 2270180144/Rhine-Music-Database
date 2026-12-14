@@ -32,11 +32,10 @@ inline constexpr bool textScaleAvailable() {
 
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
 inline constexpr bool GlobalShortcuts = true;
-inline constexpr bool PagedSongDetail = true;
 #else
 inline constexpr bool GlobalShortcuts = false;
-inline constexpr bool PagedSongDetail = false;
 #endif
+inline constexpr bool PagedSongDetail = true;
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
 inline constexpr bool NativeAppleAudio = true;
 #else
@@ -48,12 +47,7 @@ inline constexpr bool InterfaceSounds = true;
 #else
 inline constexpr bool InterfaceSounds = false;
 #endif
-#ifdef Q_OS_WIN
-inline constexpr bool AutomaticTransition = true;
-#else
-inline constexpr bool AutomaticTransition = NativeAppleAudio;
-#endif
-#if !RHINE_MOBILE && !defined(Q_OS_ANDROID) && (defined(Q_OS_WIN) || defined(Q_OS_LINUX) || defined(Q_OS_MACOS))
+#if !defined(Q_OS_ANDROID) && (defined(Q_OS_WIN) || defined(Q_OS_LINUX) || defined(Q_OS_MACOS) || defined(Q_OS_IOS))
 inline constexpr bool DesktopMusicSearch = true;
 #else
 inline constexpr bool DesktopMusicSearch = false;

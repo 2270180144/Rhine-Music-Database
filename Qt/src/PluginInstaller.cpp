@@ -1,172 +1,16 @@
 #include "PluginInstaller.h"
-#include "BridgeProcess.h"
-#include <QDir>
+#include "PluginPackage.h"
 #include <QDateTime>
 #include <QDebug>
-#include <QEventLoop>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QLockFile>
-#include <QPointer>
-#include <QRegularExpression>
 #include <QSaveFile>
-#include <QTimer>
-#include <memory>
-#include <utility>
 
 namespace PluginInstaller {
-QString clientVersion() {
-#if RHINE_RELEASE_BUILD
-    return QStringLiteral(RHINE_VERSION);
-#else
-    // 开发版不做客户端版本识别，避免未知版本被误判为不兼容。
-    return {};
-#endif
-}
-
-QString platform() {
-#if defined(Q_OS_IOS)
-    return QStringLiteral("ios");
-#elif defined(Q_OS_MACOS)
-    return QStringLiteral("macos");
-#elif defined(Q_OS_WIN)
-    return QStringLiteral("windows");
-#else
-    return QStringLiteral("linux");
-#endif
-}
-
-bool validId(const QString &id) {
-    static const QRegularExpression pattern(QStringLiteral("\\A[a-z0-9-]{1,40}\\z"));
-    return pattern.match(id).hasMatch() && id != "local" && id != "siren" && relativePath(id);
-}
-
-bool relativePath(const QString &path) {
-    static const QRegularExpression deviceName(
-        QStringLiteral("\\A(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\\.|\\z)"),
-        QRegularExpression::CaseInsensitiveOption);
-    if (path.isEmpty() || path.size() > 240 || path.contains('\\') || path.contains(':') ||
-        path.contains('%') || path.contains('?') || path.contains('#')) {
-        return false;
-    }
-    for (const auto &part : path.split('/')) {
-        if (part.isEmpty() || part == "." || part == ".." || part.endsWith('.') || part.endsWith(' ') ||
-            deviceName.match(part).hasMatch()) {
-            return false;
-        }
-        for (const QChar ch : part) {
-            if (ch.unicode() < 32 || ch.unicode() == 127) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
-/** 调用随应用交付的校验器，使用与账号、音乐请求分开的控制通道。 */
-void run(QObject *context, const QString &root, QJsonObject request, Reply reply) {
-    request.insert("clientVersion", clientVersion());
-    request.insert("platform", platform());
-    const auto control = request["control"].toString();
-    int timeout = 5000;
-    if (control == "plugins.validate") {
-        timeout = 30000;
-    } else if (control == "plugins.initialize") {
-        timeout = 8000;
-    }
-#if RHINE_MOBILE
-    BridgeProcess::runPluginControl(context, root, request, timeout, std::move(reply));
-#else
-    const auto bridge = QDir(root).absoluteFilePath("MusicBridge");
-#ifdef Q_OS_WIN
-    const auto node = bridge + "/node.exe";
-#else
-    const auto node = bridge + "/node";
-#endif
-    auto *process = new QProcess(context);
-    auto *timer = new QTimer(process);
-    timer->setSingleShot(true);
-    QProcessEnvironment environment;
-#ifdef Q_OS_WIN
-    const auto system = QProcessEnvironment::systemEnvironment();
-    environment.insert("SystemRoot", system.value("SystemRoot"));
-    environment.insert("WINDIR", system.value("WINDIR"));
-#endif
-    process->setProcessEnvironment(environment);
-    process->setWorkingDirectory(bridge);
-    process->setStandardErrorFile(QProcess::nullDevice());
-    auto output = std::make_shared<QByteArray>();
-    auto stopReason = std::make_shared<QString>();
-    auto callback = std::make_shared<Reply>(std::move(reply));
-    const auto finish = [process, timer, callback](QJsonObject result, QString error) {
-        if (!*callback) {
-            return;
-        }
-        timer->stop();
-        auto done = std::exchange(*callback, {});
-        process->deleteLater();
-        done(std::move(result), std::move(error));
-    };
-    QObject::connect(process, &QProcess::started, process, [process, request] {
-        process->write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
-        process->closeWriteChannel();
-    });
-    QObject::connect(process, &QProcess::readyReadStandardOutput, process, [process, output, stopReason] {
-        *output += process->readAllStandardOutput();
-        if (output->size() > 16 * 1024 * 1024) {
-            *stopReason = QStringLiteral("插件校验结果超出大小限制");
-            process->kill();
-        }
-    });
-    QObject::connect(process, &QProcess::errorOccurred, process, [finish](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart) {
-            finish({}, QStringLiteral("无法启动本地插件校验器，请重新安装客户端"));
-        }
-    });
-    QObject::connect(
-        process, &QProcess::finished, process,
-        [process, output, stopReason, finish](int code, QProcess::ExitStatus status) {
-            *output += process->readAllStandardOutput();
-            if (!stopReason->isEmpty() || output->size() > 16 * 1024 * 1024) {
-                finish({}, stopReason->isEmpty() ? QStringLiteral("插件校验结果超出大小限制") : *stopReason);
-                return;
-            }
-            const auto response = QJsonDocument::fromJson(*output).object();
-            if (response["error"].isObject()) {
-                finish({}, response["error"].toObject()["message"].toString(QStringLiteral("插件校验失败")));
-            } else if (code == 0 && status == QProcess::NormalExit && response["result"].isObject()) {
-                finish(response["result"].toObject(), {});
-            } else {
-                finish({}, QStringLiteral("本地插件校验进程意外退出"));
-            }
-        });
-    QObject::connect(timer, &QTimer::timeout, process, [process, stopReason, finish] {
-        *stopReason = QStringLiteral("插件校验超时");
-        process->kill();
-        finish({}, *stopReason);
-    });
-    timer->start(timeout);
-    process->start(node, {bridge + "/plugin-control-cli.cjs"});
-#endif
-}
-
-QJsonObject runSynchronously(const QString &root, QJsonObject request, QString &error) {
-    QEventLoop wait;
-    QJsonObject result;
-    bool completed = false;
-    run(&wait, root, std::move(request), [&](QJsonObject response, QString problem) {
-        result = std::move(response);
-        error = std::move(problem);
-        completed = true;
-        wait.quit();
-    });
-    if (!completed) {
-        wait.exec(QEventLoop::ExcludeUserInputEvents);
-    }
-    return result;
-}
-
 namespace {
 constexpr auto TransactionFile = ".install-transaction.json";
 
@@ -197,7 +41,7 @@ QString recoverTransaction(QDir root) {
     const auto backup = ".backup-" + id;
     const bool hadPlugin = journal["hadPlugin"].toBool();
     const bool hadBackup = journal["hadBackup"].toBool();
-    if (!validId(id) || !journal["hadPlugin"].isBool() || !journal["hadBackup"].isBool()) {
+    if (!PluginPackage::validId(id) || !journal["hadPlugin"].isBool() || !journal["hadBackup"].isBool()) {
         return QStringLiteral("插件安装恢复记录无效");
     }
     if (hadPlugin && !directoryExists(root, id) && directoryExists(root, backup) &&
@@ -244,7 +88,7 @@ QString recover(const QString &pluginRoot) {
 QString commit(const QString &pluginRoot, const QString &id, const QString &candidate,
                const std::function<QString()> &validate) {
     QDir root(pluginRoot);
-    if (!validId(id) || QFileInfo(pluginRoot).isSymLink()) {
+    if (!PluginPackage::validId(id) || QFileInfo(pluginRoot).isSymLink()) {
         return QStringLiteral("插件安装目录无效");
     }
     QLockFile lock(root.filePath(".install.lock"));
@@ -270,7 +114,7 @@ QString commit(const QString &pluginRoot, const QString &id, const QString &cand
     const bool hasPlugin = directoryExists(root, id);
     const bool hasBackup = directoryExists(root, backup);
     const auto relativeCandidate = root.relativeFilePath(candidate);
-    if (!relativeCandidate.startsWith(".staging-") || !relativePath(relativeCandidate) ||
+    if (!relativeCandidate.startsWith(".staging-") || !PluginPackage::relativePath(relativeCandidate) ||
         !directoryExists(root, relativeCandidate)) {
         return QStringLiteral("插件暂存目录无效");
     }

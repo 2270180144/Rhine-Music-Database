@@ -99,8 +99,10 @@ function packageCrashTools(binary, handler, reporter, source, pdb, wer) {
     }
     let input = pdb;
     if (process.platform === 'darwin') {
-        const dsym = path.join(
-            path.resolve(__dirname, '../output/crash-symbol-archives'),
+        // 从 .app/Contents/MacOS 回到当前构建目录，避免不同渠道相互覆盖符号。
+        const dsym = path.resolve(
+            destination,
+            '../../../crash-symbol-archives',
             `${path.basename(binary)}.dSYM`,
         );
         fs.mkdirSync(path.dirname(dsym), { recursive: true });

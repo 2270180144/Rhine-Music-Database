@@ -573,7 +573,7 @@ int main(int argc, char **argv) {
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
     application.installEventFilter(&pluginFileOpenRequests);
 #endif
-    QCoreApplication::setApplicationVersion(AppUpdater::currentVersion());
+    QCoreApplication::setApplicationVersion(AppIdentity::currentVersion());
     application.setWindowIcon(QIcon(":/icons/icon-256.png"));
     QGuiApplication::setApplicationDisplayName(AppIdentity::DisplayName);
     const auto args = application.arguments();
@@ -596,6 +596,7 @@ int main(int argc, char **argv) {
         }
 #endif
     }
+#if RHINE_SENTRY
     const bool sentryCrashTest = args.contains("--sentry-crash-test");
     const bool sentryPlaybackFailureTest = args.contains("--sentry-playback-failure-test");
     const bool sentryRenderCrashTest = args.contains("--sentry-render-crash-test");
@@ -628,6 +629,7 @@ int main(int argc, char **argv) {
         }
 #endif
     }
+#endif
 #endif
     // 调试模式默认关闭；关闭时不注册 Crashpad，也不保留上次会话的诊断数据。
 #if RHINE_SENTRY
@@ -1063,13 +1065,11 @@ int main(int argc, char **argv) {
         }
     };
 #endif
+#if RHINE_UPDATER
     if (!offline && RHINE_RELEASE_BUILD) {
-        QTimer::singleShot(8000, backend.get(), [raw = backend.get()] {
-            if (raw->host.preference("auto-update") != "off") {
-                raw->host.updater.check();
-            }
-        });
+        QTimer::singleShot(8000, &backend->app->hud, &NativeHud::checkForUpdatesAtStartup);
     }
+#endif
 
     QObject::connect(
         &engine, &QQmlApplicationEngine::objectCreationFailed, &application,

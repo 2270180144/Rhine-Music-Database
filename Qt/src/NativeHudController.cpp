@@ -1,4 +1,5 @@
 #include <QtGlobal>
+#include "PlaybackCapabilities.h"
 #include "fg/FgConfig.h"
 #include "GraphicsBackend.h"
 #include "NativeHud.h"
@@ -126,6 +127,7 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
 #endif
     discRotation = PlatformFeatures::discRotationAvailable() && host->preference("disc-rotation") == "on";
     m_boxedPlayButton = host->preference("play-button-style") == "boxed";
+    m_musicVideoActive = PlatformFeatures::MusicVideo && host->preference("mv-auto") == "on";
     const auto *textScaleSetting = SettingsSchema::find("text-scale");
     m_interfaceScale =
         PlatformFeatures::textScaleAvailable()
@@ -189,6 +191,9 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
             [this, textScaleSetting](const QString &key, const QString &value) {
                 if (key == "play-button-style") {
                     m_boxedPlayButton = value == "boxed";
+                } else if (PlatformFeatures::MusicVideo && key == "mv-auto") {
+                    m_musicVideoActive = value == "on";
+                    m_host->invalidate();
                 } else if (key == textScaleSetting->binding.preferenceKey &&
                            PlatformFeatures::textScaleAvailable()) {
                     const auto percent =
@@ -208,9 +213,12 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
     if (hasMaskStrength) {
         archiveMaskStrength = std::clamp(savedMaskStrength, 0, 100);
     }
-    connect(&host->updater, &AppUpdater::updateAvailable, this, [this] {
-        m_music->status = "发现新版本 " + m_host->updater.latestVersion() + "，可在设置中前往发布页面更新";
+#if RHINE_UPDATER
+    connect(&m_updater, &AppUpdater::changed, host, &Host::invalidate);
+    connect(&m_updater, &AppUpdater::updateAvailable, this, [this] {
+        m_music->status = "发现新版本 " + m_updater.latestVersion() + "，可在设置中前往发布页面更新";
     });
+#endif
     connect(music, &MusicLibrary::invalidated, this, &NativeHud::finishPage);
     connect(music, &MusicLibrary::invalidated, this, &NativeHud::ensureSearchFilled);
     connect(music, &MusicLibrary::invalidated, this, [this] {
@@ -344,9 +352,11 @@ void NativeHud::openModal(QString kind, bool returning) {
     // 换页时收起所有下拉块，避免展开状态跨页面残留。
     expandedPreference.clear();
     cacheMessage.clear();
+#if RHINE_SENTRY
     if (!sentryDiagnosticBusy) {
         sentryDiagnosticMessage.clear();
     }
+#endif
     motion.set(true, lastTime, reduced);
     if (opening) {
         playSurfaceSound(!returning);
@@ -397,7 +407,16 @@ void NativeHud::openModal(QString kind, bool returning) {
             m_music->resumePendingSearch();
         }
     }
+    if (kind == "tuning") {
+        m_tuningMode = m_host->preference("tuning-mode");
+        m_settingsSearch.clear();
+        m_settingsMatches.clear();
+        m_settingsTarget.clear();
+        m_settingsFocus.clear();
+        m_confirmTuningReset = false;
+    }
     if (kind == "settings") {
+        m_confirmTuningReset = false;
         if (categorizedSettingsOpen()) {
             m_settingsSearch.clear();
             m_settingsMatches.clear();
@@ -447,7 +466,7 @@ void NativeHud::closeModal() {
     }
     const bool directNavigation =
         m_responsive.compact() && !desktopSettingsOpen() &&
-        QStringList{"search", "discover", "settings", "saved", "quality"}.contains(modal);
+        QStringList{"search", "discover", "settings", "tuning", "saved", "quality"}.contains(modal);
     motion.set(false, lastTime, reduced || directNavigation);
     if (wasOpen) {
         playSurfaceSound(false);
@@ -1094,7 +1113,7 @@ void NativeHud::playerAction(const QStringList &parts) {
         // 任务栏那颗按钮按图标显示的播放意图发命令：缓冲时 requested=true、playing=false，
         // 交给 toggle() 会被判成「恢复」，点了没反应。
         if (!player.current.isEmpty()) {
-            player.setPaused(name == "pause");
+            player.setPaused(name == "pause", true);
         }
     } else if (name == "prev" || name == "next") {
         player.next(name == "prev" ? -1 : 1);
@@ -1144,7 +1163,15 @@ void NativeHud::action(QString value) {
     }
     stopSettingsFlick();
     stopCompactFlick();
-    if (value == "settings" && compactSettingsOpen() && !closing &&
+#if RHINE_DSP
+    if (value == "tuning" && PlaybackCapabilities::tuningAvailable()) {
+        if (modal != "tuning" || closing) {
+            openModal("tuning");
+        }
+        return;
+    }
+#endif
+    if (value == "settings" && modal == "settings" && compactSettingsOpen() && !closing &&
         (!m_settingsShowCategories || !m_settingsSearch.isEmpty())) {
         value = "settings:index";
     }
@@ -1436,20 +1463,21 @@ void NativeHud::action(QString value) {
         return;
     }
 
+#if RHINE_UPDATER
     if (value.startsWith("update:")) {
-        auto &updater = m_host->updater;
         if (value == "update:check") {
-            updater.check();
+            m_updater.check();
         } else if (value == "update:cancel") {
-            updater.cancel();
+            m_updater.cancel();
         } else if (value == "update:release") {
-            updater.openRelease();
+            m_updater.openRelease();
         } else if (value == "update:auto") {
             const bool enabled = m_host->preference("auto-update") != "off";
             m_host->setPreference("auto-update", enabled ? "off" : "on");
         }
         return;
     }
+#endif
     if (value == "history:clear") {
         m_music->clearHistory([owner = QPointer(this)](QJsonArray items) {
             if (!owner) {
@@ -2374,7 +2402,7 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
     if (frame.isEmpty()) {
         return;
     }
-    if (modal == "settings" && !closing && (value == "ArrowDown" || value == "ArrowUp")) {
+    if (categorizedSettingsOpen() && !closing && (value == "ArrowDown" || value == "ArrowUp")) {
         const auto movement = value == "ArrowDown" ? 66. : -66.;
         settingsScroll = std::clamp(settingsScroll + movement, 0., settingsScrollMaximum());
         return;
@@ -2517,7 +2545,9 @@ void NativeHud::doubleClickArchiveDisc(int index) {
 void NativeHud::scrollArchiveTracks(int step) {
     if (step != 0) {
         const auto action = m_responsive.compact() ? MusicLibrary::TrackAction::Preview : m_wheelAction;
-        m_music->selectArchiveTrack(qint64(m_music->archiveTrackIndex()) + step, action, true);
+        const qint64 next = qint64(m_music->archiveTrackIndex()) + step;
+        const bool cyclic = !trackListMode;
+        m_music->selectArchiveTrack(cyclic ? next : std::max<qint64>(0, next), action, cyclic);
     }
 }
 

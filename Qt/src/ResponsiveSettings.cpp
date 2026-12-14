@@ -1,4 +1,5 @@
 #include "ResponsiveHudLayout.h"
+#include "AcousticTuning.h"
 #include <algorithm>
 
 namespace {
@@ -35,10 +36,6 @@ bool isChoice(SettingKind kind) {
 
 bool isNumeric(SettingKind kind) {
     return kind == SettingKind::Slider || kind == SettingKind::Stepper;
-}
-
-QString settingNote(const SettingsSchema::SettingDescriptor &descriptor) {
-    return descriptor.showDescription ? descriptor.description : descriptor.restartHint;
 }
 
 // 声学孔径的投影、外缘和凹槽共用同一中心轴；曲面只占主入口右侧。
@@ -111,7 +108,7 @@ void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::Se
     };
 
     const double split = Width * .41;
-    const double pairTop = top + AudioFaceHeight + 6.;
+    double pairTop = top + AudioFaceHeight + 6.;
     const double listTop = pairTop + CategoryPairHeight + IndexGap;
     draw("playback", {Left, top, Width, AudioFaceHeight}, true);
     const bool hasLyrics = std::any_of(categories.cbegin(), categories.cend(), [](const auto &category) {
@@ -272,6 +269,9 @@ void settingsOptions(ResponsiveHudCanvas &c, const SettingsCard::RowModel &row, 
 }
 
 double ResponsiveHudLayout::settingsContentTop() const {
+    if (m_settings && (m_settings->tuningTab == "choose" || m_settings->tuningTab == "basic")) {
+        return SearchTop;
+    }
     return SearchTop + std::max(SearchHeight, m_settingsTouchSize) + SearchGap;
 }
 
@@ -288,7 +288,9 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
     const double categoryHeight = std::max(52., touchSize);
     const double resultHeight = std::max(54., touchSize);
     const double contentTop = settingsContentTop();
-    if (!source["dark"].toBool()) {
+    if (!page.tuningTab.isEmpty() && !c.glass() && !source["dark"].toBool()) {
+        c.muted = {.32, .35, .31, 1.};
+    } else if (page.tuningTab.isEmpty() && !source["dark"].toBool()) {
         c.paper = {239 / 255., 237 / 255., 233 / 255., 1};
         c.ink = {18 / 255., 19 / 255., 20 / 255., 1};
         c.muted = {82 / 255., 86 / 255., 84 / 255., 1};
@@ -304,9 +306,12 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
     double titleLeft = Left;
     if (!page.showCategories) {
         const QRectF back{10., 55., touchSize, touchSize};
-        const auto route = page.searching ? QStringLiteral("settings:clear-search")
-                                         : QStringLiteral("settings:index");
-        const auto label = page.searching ? QStringLiteral("退出搜索") : QStringLiteral("返回设置");
+        const auto route = page.searching                ? QStringLiteral("settings:clear-search")
+                           : source["modal"] == "tuning" ? QStringLiteral("close-modal")
+                                                         : QStringLiteral("settings:index");
+        const auto label = page.searching                ? QStringLiteral("退出搜索")
+                           : source["modal"] == "tuning" ? QStringLiteral("返回")
+                                                         : QStringLiteral("返回设置");
         if (page.focus == route) {
             c.border({14., 60., 32., 32.}, c.amber);
         }
@@ -314,24 +319,37 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
         c.hit(back, route, label);
         titleLeft = back.right() + 2.;
     }
-    c.terminalHeader(title, "03", "SETTINGS / 终端配置", titleLeft);
-
-    const QRectF search{Left, SearchTop, Width, std::max(SearchHeight, touchSize)};
-    const bool canSubmit = page.searching && !page.matches.isEmpty();
-    c.terminalSearchField(search, page.focus == "settings:search", canSubmit);
-    c.field("settingsSearch", search.adjusted(0., 0., -touchSize, 0.));
-    if (canSubmit) {
-        const QRectF submit{Right - touchSize, search.top(), touchSize, search.height()};
-        if (page.focus == "settings:search-submit") {
-            c.border(submit, c.amber);
-        }
-        c.hit(submit, "settings:search-submit", "打开第一项设置");
+    if (page.tuningTab.isEmpty()) {
+        c.terminalHeader(title, "03", "SETTINGS / 终端配置", titleLeft);
+    } else {
+        c.terminalHeader(title, "AU", "AUDIO / 音频链路", titleLeft);
     }
 
+    if (contentTop > SearchTop) {
+        const QRectF search{Left, SearchTop, Width, std::max(SearchHeight, touchSize)};
+        const bool canSubmit = page.searching && !page.matches.isEmpty();
+        c.terminalSearchField(search, page.focus == "settings:search", canSubmit);
+        c.field("settingsSearch", search.adjusted(0., 0., -touchSize, 0.));
+        if (canSubmit) {
+            const QRectF submit{Right - touchSize, search.top(), touchSize, search.height()};
+            if (page.focus == "settings:search-submit") {
+                c.border(submit, c.amber);
+            }
+            c.hit(submit, "settings:search-submit", "打开第一项设置");
+        }
+    }
     const double viewportHeight = std::max(0., c.interactionBottom() - contentTop);
     const QRectF viewport{Left, contentTop, Width, viewportHeight};
     const QRectF visualViewport{Left, contentTop, Width, std::max(0., c.contentBottom - contentTop)};
     c.field("settingsScroll", {0., contentTop, 393., viewportHeight});
+#if RHINE_DSP
+    if (!page.tuningTab.isEmpty()) {
+        c.beginContent(contentTop);
+        m_settingsMaximum = AcousticTuning::paint(c, page.model, viewport, page.tuningTab, page.focus, page.target, touchSize);
+        c.endContent();
+        return;
+    }
+#endif
     const double indexHeight = AudioFaceHeight + 6. + CategoryPairHeight + IndexGap + 3 * categoryHeight;
     const double indexInset = std::clamp((viewportHeight - indexHeight) * .16, 0., 34.);
     QVector<SettingsSectionLayout> sections;
@@ -380,7 +398,7 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
             }
             layout.rowsTop = end;
             for (const auto &row : section.rows) {
-                const auto note = settingNote(*row.descriptor);
+                const auto note = row.descriptor->compactNote();
                 const double noteHeight = note.isEmpty()
                                               ? 0.
                                               : c.wrap(note, Width - 12., 12.).size() * NotePitch + 3.;
@@ -471,7 +489,7 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
                 const double labelTop = y + (touchSize - lineCount * 17.) / 2.;
                 c.paragraph(rowTitle, Left + 6., labelTop, 14., titleWidth,
                             row.enabled ? c.ink : c.muted, "demibold", 2, 17. / 14.);
-                c.paragraph(settingNote(descriptor), Left + 6., y + touchSize, 12., Width - 12., c.muted,
+                c.paragraph(descriptor.compactNote(), Left + 6., y + touchSize, 12., Width - 12., c.muted,
                             "regular", 0, NotePitch / 12.);
                 c.fill({Left + 6., y + height - .7, Width - 6., .7}, c.line);
                 settingsControl(c, row, control, page.focus);

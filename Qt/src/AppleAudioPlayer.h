@@ -4,6 +4,7 @@
 #include <QtTypes>
 #include <memory>
 
+struct RhineDspConfig;
 class QJsonObject;
 class QUrl;
 class AppleTransitionAudio;
@@ -15,7 +16,7 @@ class AppleAudioPlayer {
     enum class TransitionOutput { Unsupported, BuiltIn, Bluetooth, Wired };
     static std::unique_ptr<AppleAudioPlayer>
     open(const QUrl &url, std::shared_ptr<const AppleTransitionAudio> transitionAudio = {},
-         const QString &userAgent = {});
+         const QString &userAgent = {}, const RhineDspConfig *dsp = nullptr);
     ~AppleAudioPlayer();
     Status status() const;
     bool isPlaying() const;
@@ -29,6 +30,9 @@ class AppleAudioPlayer {
     void seek(qint64 positionMs);
     void setPaused(bool paused);
     void setVolume(float volume);
+#if RHINE_DSP
+    void updateDsp(const RhineDspConfig *config);
+#endif
     static TransitionOutput transitionOutput();
     bool preroll();
     bool isPrerolled() const;

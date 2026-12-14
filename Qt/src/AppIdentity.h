@@ -1,6 +1,10 @@
 #pragma once
+#include <QString>
 
 namespace AppIdentity {
+QString currentVersion();
+QString commitTitle();
+
 // 系统标识由 CMake 唯一配置，应用包、缓存与凭据使用同一命名空间。
 inline constexpr const char *Id = RHINE_APPLICATION_ID;
 inline constexpr const char *Organization = "RhineMusicDatabase";

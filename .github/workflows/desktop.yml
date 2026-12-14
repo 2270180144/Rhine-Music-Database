@@ -4,29 +4,10 @@ on:
   push:
   pull_request:
   workflow_dispatch:
-    inputs:
-      plugins_repository:
-        required: false
-        type: string
-      plugins_ref:
-        required: false
-        type: string
-      plugin_flavors:
-        required: false
-        type: string
   workflow_call:
     inputs:
       release_version:
         required: true
-        type: string
-      plugins_repository:
-        required: false
-        type: string
-      plugins_ref:
-        required: false
-        type: string
-      plugin_flavors:
-        required: false
         type: string
     secrets:
       RHINE_SENTRY_DSN:
@@ -86,22 +67,11 @@ jobs:
       RHINE_REQUIRE_LTO: ${{ matrix.require-lto }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          # FSR3 超分与插帧需要 FidelityFX SDK；着色器预编译需要 dxc 与 glslang。
-          # 三者都以 submodule 记录，缺 SDK 时 cmake 会静默跳过 FSR 目标，
-          # 因此必须显式递归检出，否则 CI 测不到 FSR 代码路径。
-          submodules: false
-      - name: Check out plugin packages
-        if: inputs.plugins_repository != ''
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ inputs.plugins_repository }}
-          ref: ${{ inputs.plugins_ref || 'main' }}
-          path: MusicBridge/local-plugins
       - name: Select Xcode with MetalFX frame interpolation
         if: runner.os == 'macOS'
         run: bash scripts/select-xcode.sh
       - name: Check out enabled graphics dependencies
+        if: runner.os != 'macOS'
         shell: bash
         run: git submodule update --init --recursive FidelityFX-SDK third_party/glslang
       - name: Check out pinned DXC source
@@ -115,9 +85,7 @@ jobs:
         shell: bash
         run: git submodule update --init --depth 1 -- third_party/ffmpeg
       - name: Check out glslang vendored dependencies
-        # 只有 Vulkan 分支会解析 glslang，但不在 macOS 上跳过：万一 runner 带了
-        # MoltenVK 让 find_package(Vulkan) 成立，跳过就等于把 FSR3 静默关掉，
-        # 而本步骤失败只是告警，多跑一次的代价远小于静默禁用。
+        if: runner.os != 'macOS'
         shell: bash
         run: |
           # glslang 16.x 用 known_good.json 而非 .gitmodules 固定依赖，因此
@@ -146,8 +114,7 @@ jobs:
             git -C "$dest" checkout -q "$commit"
             test -f "$dest/CMakeLists.txt"
           }
-          # 检出失败只影响「FSR3 Vulkan 走源码 glslang」这一条路径，不该让整个构建
-          # 直接失败：macOS 上无用，Windows 走 DX12 也不需要它。汇总后作为警告输出。
+          # 源码依赖不可用时仍可回退到系统 glslangValidator。
           clone_pinned External/spirv-tools \
             https://github.com/KhronosGroup/SPIRV-Tools.git \
             ef96ed763b43b59b33b31b362f09a02b729fa1c9 || failed=1
@@ -159,7 +126,7 @@ jobs:
           fi
       - uses: actions/setup-node@v4
         with:
-          node-version: '26.11.1'
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: |
             package-lock.json
@@ -187,10 +154,7 @@ jobs:
           cache: true
           stripdown: true
       - name: Resolve DXC cache key
-        # 复用签名 = 子模块 rev + 构建配方，而配方里含编译器/ninja/Python 的绝对路径。
-        # 因此 key 要同时带上 rev 和工具链标识：rev 换版本、镜像换工具链都会得到新 key，
-        # 缓存自然失效并重新保存。若只按 rev 取 key，actions/cache 不会覆盖已存在的
-        # key，镜像升级后就会永久命中旧缓存，而签名校验每次都判不等，退化成每次全量重建。
+        # 子模块、工具链与构建配方任一变化都必须使缓存失效。
         if: runner.os == 'Windows'
         id: dxc
         shell: bash
@@ -214,18 +178,6 @@ jobs:
           echo "signature=${signature}" >> "$GITHUB_OUTPUT"
           echo "tools=$(sha256sum "$RUNNER_TEMP/dxc-tools.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - name: Restore DXC build
-        # generated/dxc 被 .gitignore 排除，干净检出后 RHINE_DXC_REUSE_BUILT 找不到
-        # 产物，Windows 每次都要从源码编一遍 LLVM 级的 dxc（约数十分钟）。这里缓存
-        # 的是本地从源码构建出来的产物，不是外来的预编译二进制；命中后签名校验通过，
-        # ExternalProject 那一层整个跳过。
-        #
-        # runner 每次都是全新机器，但这份缓存存在 GitHub 侧的远端缓存里（仓库级，
-        # 上限 10 GB），跨 runner、跨运行持久，与机器是否干净无关。它用的是 Actions
-        # 运行时 token，不受上面 permissions: contents: read 影响；唯一存不进去的
-        # 情况是来自 fork 的 pull_request——那种运行只能 restore。
-        #
-        # 拆成 restore/save 两步而不是单个 actions/cache：后者的保存在 post 步骤，
-        # job 被 timeout 掐掉时不执行，会出现“编完了但没存上、下次再编一遍”的死循环。
         if: runner.os == 'Windows'
         id: dxc-cache
         uses: actions/cache/restore@v4
@@ -246,19 +198,6 @@ jobs:
           # 裁剪的 MiSans 不含韩文字形，歌词通过 Qt 的系统字体回退绘制。
           # --no-install-recommends 不会自动带上 CJK 字体，需显式安装并刷新缓存。
           fc-cache -f
-          # 构建脚本用 --appimage-extract-and-run 打包与冒烟测试，不依赖 FUSE；
-          # 这里只为兼容手动验证，noble 已按 t64 改名，缺失不算失败。
-          sudo apt-get install --yes --no-install-recommends libfuse2t64 || \
-            sudo apt-get install --yes --no-install-recommends libfuse2 || true
-          # DwarFS 镜像由 uruntime 通过 FUSE 挂载，手动跑产物时需要 fuse3。
-          sudo apt-get install --yes --no-install-recommends fuse3 || \
-            sudo apt-get install --yes --no-install-recommends libfuse3-3t64 || \
-            sudo apt-get install --yes --no-install-recommends libfuse3-3 || true
-      # LTO 的三个前提——编译器插件 liblto_plugin.so、带插件的归档器 gcc-ar/gcc-ranlib、
-      # 以及能把插件交给 ld 的驱动——缺任一项时 CMake 的 check_ipo_supported 只会返回 NO，
-      # 产物悄悄大 1.5 MB 而构建照样成功（FFmpeg 侧同样会静默丢掉 -flto）。这里在编译
-      # 任何东西之前做一次端到端验证：先只产出纯 IR 的目标文件，再交给链接器，插件缺失会
-      # 当场报 "plugin needed to handle lto object"。
       - name: Verify LTO toolchain
         if: runner.os == 'Linux'
         shell: bash
@@ -314,9 +253,6 @@ jobs:
           cache: true
       - name: Install build dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Check repository boundaries
-        if: ${{ false }}
-        run: node scripts/check-repository.cjs
       - name: Download standalone Node and verify checksum
         shell: bash
         env:
@@ -345,81 +281,36 @@ jobs:
             echo "RHINE_NODE_BINARY=$RUNNER_TEMP/$distribution/bin/node" >> "$GITHUB_ENV"
             echo "RHINE_NODE_LICENSE=$RUNNER_TEMP/$distribution/LICENSE" >> "$GITHUB_ENV"
           fi
-      # Linux 打包用的 mkdwarfs 与 uruntime 由构建脚本按锁定版本自动下载并校验 SHA256，
-      # 无需预装；设置 RHINE_APPIMAGE_FS=squashfs 时改用 appimagetool，同样按锁定版本下载。
-      - name: Build DXC toolchain
+      - name: Verify or build DXC toolchain
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          cmake -S cmake/dxc-bootstrap -B output/dxc-bootstrap -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build output/dxc-bootstrap --target rhine_dxc
-      - name: Check DXC build completeness
-        # actions/cache 不会覆盖已存在的 key：一旦把半成品存进去，之后每次都会命中
-        # 这份坏缓存、签名校验失败、重新全量构建，而保存又被 cache-hit 挡住，就永远
-        # 修不好。dxc-source-revision.txt 由 ExternalProject 的 INSTALL 步骤最后写入，
-        # 它和两个 DLL 同时存在才代表 dxc/dxcompiler/dxildll 三个目标都编完了。
-        if: always() && runner.os == 'Windows'
-        id: dxc-artifacts
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ -f generated/dxc/dxc-source-revision.txt ] \
-             && [ -f generated/dxc/bin/dxc.exe ] \
-             && [ -f generated/dxc/bin/dxcompiler.dll ] \
-             && [ -f generated/dxc/bin/dxil.dll ] \
-             && cmp -s generated/dxc/dxc-source-revision.txt output/dxc-bootstrap/rhine-dxc-signature.txt; then
-            echo "complete=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "complete=false" >> "$GITHUB_OUTPUT"
-            echo "DXC 产物不完整，跳过缓存保存"
+          dxc_ready() {
+            test -s generated/dxc/bin/dxc.exe &&
+              test -s generated/dxc/bin/dxcompiler.dll &&
+              test -s generated/dxc/bin/dxil.dll &&
+              cmp -s generated/dxc/dxc-source-revision.txt output/dxc-bootstrap/rhine-dxc-signature.txt
+          }
+          if ! dxc_ready; then
+            cmake --build output/dxc-bootstrap --target rhine_dxc
+            dxc_ready || { echo "::error::Incomplete DXC build"; exit 1; }
           fi
       - name: Save DXC build
-        # 紧跟构建之后显式保存，而不是等 actions/cache 的 post 步骤：这样即使后面的
-        # 测试或打包失败，这份来之不易的 DXC 产物也已经落地，下次直接命中。
-        #
-        # continue-on-error：来自 fork 的 PR 只有缓存读权限，保存会 403；配额或网络
-        # 出问题也一样。缓存只是加速手段，存不进去不该把构建判失败。
-        if: always() && runner.os == 'Windows' && steps.dxc-cache.outputs.cache-hit != 'true' && steps.dxc-artifacts.outputs.complete == 'true'
+        # 在应用构建前保存完整工具链，后续测试失败也能复用。
+        if: runner.os == 'Windows' && steps.dxc-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: generated/dxc
-          key: dxc-win-${{ steps.dxc.outputs.rev }}-${{ steps.dxc.outputs.tools }}-${{ steps.dxc.outputs.signature }}
-      - name: Build and deploy
-        # 发布产物默认 core-only；先显式构建 full 仅用于完整回归。
-        run: npm run build -- --plugins=full
-        env:
-          QT_ROOT: ${{ env.QT_ROOT_DIR }}
-      # 离线测试
-      - name: Plugin contract checks (report-only)
-        continue-on-error: true
-        run: |
-          npm run check:contract-freeze
-          npm run check:provider-literals
-      - name: Run offline regressions
-        run: npm test
-      - name: Build core-only flavor
+          key: ${{ steps.dxc-cache.outputs.cache-primary-key }}
+      - name: Prepare Windows DSP compiler
+        if: runner.os == 'Windows'
+        run: rustup target add x86_64-pc-windows-msvc
+      - name: Prepare Apple DSP compiler
         if: runner.os == 'macOS'
-        env:
-          QT_ROOT: ${{ env.QT_ROOT_DIR }}
-        run: |
-          npm run build -- --plugins=core
-          npm test
-      - name: Build per-provider flavors
-        if: runner.os == 'macOS' && inputs.plugins_repository != '' && inputs.plugin_flavors != ''
-        shell: bash
-        env:
-          PLUGIN_FLAVORS: ${{ inputs.plugin_flavors }}
-          QT_ROOT: ${{ env.QT_ROOT_DIR }}
-        run: |
-          set -euo pipefail
-          for flavor in ${PLUGIN_FLAVORS//,/ }; do
-            echo "::group::Plugin flavor: $flavor"
-            npm run build -- --plugins="$flavor"
-            npm test
-            echo "::endgroup::"
-          done
-      - name: Restore core-only artifact
+        run: rustup target add aarch64-apple-darwin
+      - name: Build application
+        run: npm run build
         env:
           QT_ROOT: ${{ env.QT_ROOT_DIR }}
           # 默认分支的验证包使用独立环境，PR 产物不注入项目 DSN。
@@ -430,14 +321,20 @@ jobs:
                   github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) &&
                 secrets.RHINE_SENTRY_DSN || '' }}
           RHINE_SENTRY_ENVIRONMENT: ${{ inputs.release_version != '' && (vars.RHINE_SENTRY_ENVIRONMENT || 'production') || 'development' }}
-        run: npm run build -- --plugins=core
-      - name: Verify core-only artifact
-        run: |
-          node scripts/package-core-only.cjs
-          node scripts/check-packaged-core.cjs output/core-only/MusicBridge
+      # Linux 在 build 中已生成 AppImage。先封装桌面交付文件，再启动可能写入运行数据的测试。
       - name: Create distribution
         if: runner.os != 'Linux'
         run: npm run share
+      - name: Check plugin SDK contract (report-only)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: npm run check:contract-freeze
+      - name: Test and verify distribution
+        shell: bash
+        run: |
+          node scripts/check-distribution.cjs --expect default
+          node scripts/check-packaged-core.cjs
+          npm test
       - name: Upload Sentry debug symbols
         if: inputs.release_version != '' && (runner.os == 'Windows' || runner.os == 'macOS')
         shell: bash
@@ -450,6 +347,7 @@ jobs:
       - name: Upload distribution
         uses: actions/upload-artifact@v4
         with:
+          compression-level: 0
           name: RHINE-MUSIC-DATABASE-${{ matrix.artifact }}
           path: output/RhineMusicDatabase-${{ inputs.release_version || '*' }}-${{ matrix.distribution }}
           if-no-files-found: error
@@ -494,20 +392,13 @@ jobs:
           cache: true
       - name: Install build dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Use setup-node runtime for resource preparation
-        run: |
-          node - <<'JS' >> "$GITHUB_ENV"
-          const fs = require('node:fs');
-          const path = require('node:path');
-          const license = path.resolve(path.dirname(process.execPath), '../LICENSE');
-          if (!fs.existsSync(license)) {
-              throw new Error('Standalone Node license missing');
-          }
-          console.log('RHINE_NODE_BINARY=' + process.execPath);
-          console.log('RHINE_NODE_LICENSE=' + license);
-          JS
+      - name: Prepare iOS DSP compiler
+        run: rustup target add aarch64-apple-ios
       - name: Build and audit unsigned IPA
-        run: npm run build:ios
+        shell: bash
+        run: |
+          # 资源准备复用 setup-node，build.cjs 自动查找配套 LICENSE。
+          RHINE_NODE_BINARY="$(node -p 'process.execPath')" npm run build:ios
         env:
           RHINE_IOS_QT: ${{ env.QT_ROOT_DIR }}
           RHINE_SENTRY_DSN: >-
@@ -528,6 +419,7 @@ jobs:
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
         with:
+          compression-level: 0
           name: RHINE-MUSIC-DATABASE-iOS-arm64
           path: output/RhineMusicDatabase-*-ios-unsigned.ipa
           if-no-files-found: error

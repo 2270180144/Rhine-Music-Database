@@ -1,4 +1,7 @@
 #include "AudioPcmOutput.h"
+#if defined(Q_OS_WIN) && RHINE_DSP
+#include "WindowsDsp.h"
+#endif
 #include <algorithm>
 
 namespace {
@@ -35,6 +38,10 @@ void AudioPcmOutput::reset(const QAudioDevice &next, AudioOutputFormat::Policy n
     }
     sink.reset();
 #ifdef Q_OS_WIN
+    speedChanges.clear();
+#if RHINE_DSP
+    dsp.reset();
+#endif
     native.reset();
     wasapiError = 0;
     nativeSubmittedFrames = 0;
@@ -58,8 +65,48 @@ void AudioPcmOutput::reset(const QAudioDevice &next, AudioOutputFormat::Policy n
     input = submitted = {};
 }
 
+#if defined(Q_OS_WIN) && RHINE_DSP
+void AudioPcmOutput::updateDsp(const RhineDspConfig *config) {
+    // 已入队的数据保持原有时钟。只在输入类型改变时切换重采样器。
+    const bool tuned = config && config->tuning432;
+    const bool change = tuned != bool(dspConfig && dspConfig->tuning432);
+    auto next = config && config->hasEffects() ? std::make_unique<WindowsDsp>(*config) : nullptr;
+    if (active() && resampler) {
+        if (next && !next->prepare(input)) {
+            return;
+        }
+        const auto newFormat = next ? next->format() : input;
+        if (change || newFormat != (dsp ? dsp->format() : input)) {
+            auto converter = std::make_unique<AudioResampler>();
+            if (!converter->configure(newFormat, submitted, tuned)) {
+                return;
+            }
+            QByteArray tail;
+            if (!resampler->finish(tail)) {
+                return;
+            }
+            pending.append(tail);
+            if (change) {
+                speedChanges.append(SpeedChange{(writtenBytes + pending.size() - offset) /
+                                                    submitted.bytesPerFrame() * 1000000 /
+                                                    submitted.sampleRate(),
+                                                tuned});
+            }
+            resampler = std::move(converter);
+        }
+        dsp = std::move(next);
+    }
+    if (config) {
+        dspConfig = *config;
+    } else {
+        dspConfig.reset();
+    }
+}
+#endif
+
 bool AudioPcmOutput::open(const QAudioFormat &source) {
     input = source;
+    auto resamplerInput = source;
     const auto supported = [this](const QAudioFormat &format) {
 #ifdef Q_OS_WIN
         // WASAPI resolves the live system mix and probes exclusive formats itself.
@@ -87,9 +134,26 @@ bool AudioPcmOutput::open(const QAudioFormat &source) {
         return false;
     }
     submitted = native->format();
+#if RHINE_DSP
+    if (dspConfig && dspConfig->hasEffects()) {
+        dsp = std::make_unique<WindowsDsp>(*dspConfig);
+        if (!dsp->prepare(source)) {
+            fail(2);
+            return false;
+        }
+        resamplerInput = dsp->format();
+    }
+#endif
 #endif
     resampler = std::make_unique<AudioResampler>();
-    if (!resampler->configure(source, submitted)) {
+    bool tuned = false;
+#if defined(Q_OS_WIN) && RHINE_DSP
+    tuned = dspConfig && dspConfig->tuning432;
+    if (tuned) {
+        speedChanges.append(SpeedChange{0, true});
+    }
+#endif
+    if (!resampler->configure(resamplerInput, submitted, tuned)) {
         fail(2);
         return false;
     }
@@ -166,6 +230,12 @@ bool AudioPcmOutput::push(const QAudioBuffer &buffer) {
         fail(4);
         return false;
     }
+#if defined(Q_OS_WIN) && RHINE_DSP
+    if (dsp && !dsp->process(accepted)) {
+        fail(2);
+        return false;
+    }
+#endif
     QByteArray converted;
     QElapsedTimer clock;
     clock.start();
@@ -256,7 +326,15 @@ qint64 AudioPcmOutput::position() const {
     const auto duration = writtenBytes * 1000000 / submitted.bytesPerFrame() / submitted.sampleRate();
 #ifdef Q_OS_WIN
     if (native) {
-        return baseMs + std::clamp<qint64>(native->processedUSecs(), 0, duration) / 1000;
+        const auto elapsed = std::clamp<qint64>(native->processedUSecs(), 0, duration);
+        qint64 tunedUs = 0;
+        for (const auto &entry : speedChanges) {
+            if (entry.outputUs >= elapsed) {
+                break;
+            }
+            tunedUs += (elapsed - entry.outputUs) * (entry.tuned ? 1 : -1);
+        }
+        return baseMs + (elapsed - tunedUs / 55) / 1000;
     }
 #endif
     return baseMs + std::clamp<qint64>(sink->processedUSecs(), 0, duration) / 1000;
@@ -419,7 +497,7 @@ QJsonObject AudioPcmOutput::snapshot() const {
     }
 #endif
     const auto bytes = pending.size() - offset + buffered;
-    return {
+    QJsonObject values{
         {"outputPolicy", int(policy)},
         {"outputClientFormatStatus", open ? 1 : 0},
         {"outputSampleRateHz", open ? submitted.sampleRate() : 0},
@@ -461,4 +539,10 @@ QJsonObject AudioPcmOutput::snapshot() const {
         {"outputBackend", 1}
 #endif
     };
+#if defined(Q_OS_WIN) && RHINE_DSP
+    appendDspStats(values, open && dsp ? &dsp->stats : nullptr);
+    values["dspRequested"] = dspConfig && dspConfig->hasEffects();
+    values["dsp432"] = dspConfig && dspConfig->tuning432;
+#endif
+    return values;
 }

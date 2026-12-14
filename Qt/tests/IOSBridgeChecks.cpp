@@ -1,6 +1,6 @@
 #include "BridgeProcess.h"
 #include "Host.h"
-#include "PluginInstaller.h"
+#include "PluginControl.h"
 #include <QDir>
 #include <QDirIterator>
 #include <QEventLoop>
@@ -122,9 +122,9 @@ bool checkPluginControlFollowup(const QString &root, const QString &plugins, con
                                  {"scratchPath", scratch}};
     bool completed = false;
     bool ok = false;
-    PluginInstaller::run(&loop, root, initialize, [&](QJsonObject result, QString error) {
+    PluginControl::run(&loop, root, initialize, [&](QJsonObject result, QString error) {
         if (error.isEmpty() && result["initialized"].toBool()) {
-            const auto inspected = PluginInstaller::runSynchronously(
+            const auto inspected = PluginControl::runSynchronously(
                 root, {{"control", "plugins.inspect"}, {"path", directory}}, error);
             ok = error.isEmpty() && inspected["manifest"].toObject()["id"] == "alpha";
         }
