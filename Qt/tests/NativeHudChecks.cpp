@@ -1436,7 +1436,7 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
 
 /** 换源后未认证来源不得沿用上一个来源缓存下来的账号。 */
 bool checkAccountCacheScope(const QString &root, const QJsonObject &content) {
-    Host host(root, true);
+    Host host(root, false);
     auto &registry = ProviderRegistry::instance();
     QJsonArray previous;
     for (const auto &id : registry.ids()) {
@@ -1458,11 +1458,75 @@ bool checkAccountCacheScope(const QString &root, const QJsonObject &content) {
     registry.load(root, manifests);
     MusicLibrary music(&host, content);
     music.provider = music.api.provider = first;
-    host.setPreference("account-id-" + first, "cached-user");
+    const QString firstPrefKey = "account-id-" + music.accountKey();
+    host.setPreference(firstPrefKey, "cached-user");
+    if (host.preference(firstPrefKey) != "cached-user") {
+        qCritical() << "Failed to persist first provider account preference";
+        return false;
+    }
     music.uid = "cached-user";
     music.nickname = "缓存账号";
     music.switchProvider(second);
     return music.uid.isEmpty() && music.nickname == QStringLiteral("未登录") && music.provider == second;
+}
+
+/** 插件重载后不作废账号代数，正在查看的歌单目录与曲目保持不变。 */
+bool checkPluginReloadArchivePreservation(const QString &root, const QJsonObject &content) {
+    Host host(root, true);
+    auto &registry = ProviderRegistry::instance();
+    QJsonArray previous;
+    for (const auto &id : registry.ids()) {
+        const auto manifest = registry.manifest(id);
+        if (!manifest.isEmpty()) {
+            previous.append(QJsonObject{{"manifest", manifest}});
+        }
+    }
+    const auto restoreRegistry = qScopeGuard([&] { registry.load(root, previous); });
+    const QString id = "reload-test";
+    auto manifests = previous;
+    QJsonObject manifest{{"id", id}};
+    manifest["display"] = QJsonObject{{"name", id}};
+    manifest["capabilities"] = QJsonObject{};
+    manifests.append(QJsonObject{{"manifest", manifest}});
+    registry.load(root, manifests);
+
+    MusicLibrary music(&host, content);
+    music.provider = music.api.provider = id;
+    music.lists[2] = QJsonArray{
+        QJsonObject{{"kind", "playlist"}, {"id", "pl-1"}, {"key", "playlist:pl-1"}, {"title", "歌单A"},
+                    {"provider", id}, {"trackCount", 1}},
+        QJsonObject{{"kind", "playlist"}, {"id", "pl-2"}, {"key", "playlist:pl-2"}, {"title", "歌单B"},
+                    {"provider", id}, {"trackCount", 1}}};
+    music.refreshArchive();
+    if (!music.directory) {
+        qCritical() << "Initial refreshArchive did not open a directory";
+        return false;
+    }
+    music.directory->updateSongs(QJsonArray{song(1)}, {});
+    const auto genBefore = music.accountGeneration();
+    const auto dirBefore = music.directory;
+    const auto keyBefore = music.directory->item["key"].toString();
+
+    music.reloadPluginState();
+    music.refreshArchive();
+    if (music.accountGeneration() != genBefore) {
+        qCritical() << "accountGeneration changed on plugin reload:" << genBefore << "->"
+                    << music.accountGeneration();
+        return false;
+    }
+    if (music.directory != dirBefore || !music.directory ||
+        music.directory->item["key"].toString() != keyBefore || music.directory->songs.isEmpty()) {
+        qCritical() << "Active archive directory or songs lost after plugin reload";
+        return false;
+    }
+    const auto cols = music.archiveColumns();
+    const bool hasActive = std::any_of(cols.cbegin(), cols.cend(),
+                                       [](const auto &col) { return !col.songs.isEmpty(); });
+    if (!hasActive) {
+        qCritical() << "Active archive column missing or empty after plugin reload";
+        return false;
+    }
+    return true;
 }
 
 /** 登录已失效状态下重载插件，不得抹除失效标记或从缓存恢复旧账号。 */
@@ -12925,6 +12989,10 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--plugin-reload-account-requests")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkPluginReloadAccountRequests(root, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--plugin-reload-archive-preservation")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkPluginReloadArchivePreservation(root, content) ? 0 : 1;
     }
     if (application.arguments().contains("--album-scroll-rail")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
