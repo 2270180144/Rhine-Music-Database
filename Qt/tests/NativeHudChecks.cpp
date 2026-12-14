@@ -13168,6 +13168,23 @@ bool checkPluginInstallDeferral(const QString &root, const QJsonObject &content)
         qCritical() << "事件循环轮转后应完成延迟的插件动作";
         return false;
     }
+    const QJsonObject manifest{{"id", "fixture"}, {"publisher", "Rhine Lab"}, {"official", true}};
+    for (const bool official : {false, true}) {
+        emit host.pluginInstallConfirmation({{"manifest", manifest}, {"official", official}});
+        for (const double width : {1920., 500.}) {
+            hud.draw({}, width, 50., width);
+            hud.draw({}, width, 51., width);
+            const auto title =
+                official ? QStringLiteral("【官方】fixture") : QStringLiteral("【第三方】fixture");
+            const auto action =
+                official ? QStringLiteral("确认安装") : QStringLiteral("我了解风险，继续安装");
+            if (!hasHudText(hud, title) || !hasHudText(hud, action) ||
+                !hasAction(hud.hits, "plugin:confirm-install")) {
+                qCritical() << "插件安装标识或确认操作缺失" << width << title << action;
+                return false;
+            }
+        }
+    }
     return true;
 }
 int main(int argc, char **argv) {

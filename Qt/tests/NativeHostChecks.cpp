@@ -101,6 +101,7 @@ bool checkLocalPluginPackage(Host &host) {
     QJsonObject manifest{{"schemaVersion", 2},
                          {"apiVersion", "2.0"},
                          {"id", id},
+                         {"publisher", "Rhine Lab"},
                          {"version", "1.0.0"},
                          {"requiresHost", ">=9999.0.0"},
                          {"requiresClient", "=9999.0.0"},
@@ -139,7 +140,7 @@ bool checkLocalPluginPackage(Host &host) {
     failure.clear();
     if (!write() || !host.importPluginPackage(url).isEmpty() ||
         !waitFor([&] { return !preview.isEmpty(); }) || preview["format"] != "zip" ||
-        QFileInfo::exists(directory)) {
+        preview["official"] != false || QFileInfo::exists(directory)) {
         qCritical() << "Offline ZIP did not reach confirmation" << failure;
         return false;
     }
@@ -153,7 +154,8 @@ bool checkLocalPluginPackage(Host &host) {
     }
     host.confirmPluginInstall();
     bool ok = waitFor([&] { return !host.pluginInstallPending(); }) && failure.isEmpty() &&
-              host.pluginEnabled(id) && QFileInfo::exists(directory + "/plugin.cjs");
+              host.pluginEnabled(id) && host.pluginDetail(id)["official"] == false &&
+              QFileInfo::exists(directory + "/plugin.cjs");
     const auto localManifest = directory + "/manifest.json";
     const auto read = [](const QString &path) {
         QFile file(path);
