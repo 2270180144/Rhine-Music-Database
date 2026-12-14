@@ -7988,6 +7988,28 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
     if (!waitFor([&] { return !music.searchLoading; }) || !checkPortraitCollection(album, last, 15.)) {
         return false;
     }
+    // 竖屏在歌单/专辑内无关键词打开歌单内搜索并切到横屏时，横屏应继续展示结果条目且可播放（#143）。
+    music.lists[0] = {};
+    music.keyword.clear();
+    hud.draw(frame, 520., 16.);
+    hud.action("mobile:playlist-search");
+    hud.draw(frame, 520., 16.1);
+    if (!hud.state()["playlistSearchScoped"].toBool() || !hasAction(hud.hits, "music:result:0:0")) {
+        qCritical() << "Portrait playlist-scoped search did not expose rows with empty query";
+        return false;
+    }
+    hud.draw(frame, 1920., 16.2);
+    if (!hud.state()["playlistSearchScoped"].toBool() || !hud.state()["resultListHasRows"].toBool() ||
+        hud.searchRowCount <= 0 || !hasAction(hud.hits, "music:result:0:0")) {
+        qCritical() << "Landscape playlist-scoped search lost result rows after rotating from portrait (#143)";
+        return false;
+    }
+    hud.action("music:result:0:0");
+    QCoreApplication::processEvents();
+    if (!hud.closing || music.player.current["id"] != last["id"]) {
+        qCritical() << "Landscape playlist-scoped search row action did not play selected track (#143)";
+        return false;
+    }
     return checkPlayerBarDragPreservesFocus(root, glyphs, content);
 }
 

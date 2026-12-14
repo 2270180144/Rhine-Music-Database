@@ -1258,15 +1258,17 @@ void NativeHud::action(QString value) {
         }
         return;
     }
-    if (m_responsive.compact() && isPlaylistSearchScoped() && value.startsWith("music:result:")) {
+    if (isPlaylistSearchScoped() && (value.startsWith("music:result:") || value.startsWith("music:search-play:"))) {
+        if (!m_playlistSearchComplete) {
+            return;
+        }
         const auto parts = value.split(':');
         bool indexValid = false;
-        bool laneValid = false;
-        const auto lane = parts.value(2).toInt(&laneValid);
         const auto index = parts.value(3).toInt(&indexValid);
-        const bool played = laneValid && indexValid &&
-                            (lane == 0 ? m_music->playDirectoryIndex(index)
-                                       : lane == 1 && m_music->playSourceIndex(1, index));
+        const bool likedSearch = m_playlistSearchScope && m_playlistSearchScope->lane == 1;
+        const bool played = indexValid &&
+                            (likedSearch ? m_music->playSourceIndex(1, index)
+                                         : m_music->playDirectoryIndex(index));
         if (played) {
             closeModal();
         }
