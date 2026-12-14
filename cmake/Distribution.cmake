@@ -2,27 +2,23 @@ include_guard(GLOBAL)
 
 # 渠道决定允许的组合。正式版本号、优化等级、预装插件清单各自独立。
 set(RHINE_DISTRIBUTION "community" CACHE STRING "Distribution profile")
-set_property(CACHE RHINE_DISTRIBUTION PROPERTY STRINGS community)
-if(NOT RHINE_DISTRIBUTION STREQUAL "community")
+set(RHINE_PROFILES community)
+set_property(CACHE RHINE_DISTRIBUTION PROPERTY STRINGS ${RHINE_PROFILES})
+if(NOT RHINE_DISTRIBUTION IN_LIST RHINE_PROFILES)
     message(FATAL_ERROR "Unsupported RHINE_DISTRIBUTION: '${RHINE_DISTRIBUTION}'")
 endif()
 
-option(RHINE_ENABLE_UPDATER "Build the GitHub release updater" ON)
-option(RHINE_ENABLE_SENTRY "Build the official Sentry SDK on supported platforms" ON)
-option(RHINE_ENABLE_SQL_CACHE "Enable the QSQLITE disk cache when available" ON)
-option(RHINE_ENABLE_D3D12_BACKEND "Build the Windows D3D12 backend and FidelityFX DX12" ${WIN32})
-option(RHINE_ENABLE_FIDELITYFX "Build the vendored FidelityFX SDK (FSR3 host components and backends)" ON)
-
-# 防止拼错的关闭值被 CMake 当作真值。
-foreach(feature UPDATER SENTRY)
-    string(TOUPPER "${RHINE_ENABLE_${feature}}" value)
-    if(NOT value MATCHES "^(ON|YES|TRUE|Y|1|OFF|NO|FALSE|N|0)$")
-        message(FATAL_ERROR "RHINE_ENABLE_${feature} must be ON or OFF")
-    endif()
-endforeach()
-if(NOT (WIN32 OR APPLE))
-    set(RHINE_ENABLE_SENTRY OFF)
+# 使用目标系统，避免把在 Mac 上交叉编译的 iOS 当成 macOS。
+set(RHINE_PLATFORM "${CMAKE_SYSTEM_NAME}")
+if(RHINE_PLATFORM STREQUAL "Darwin")
+    set(RHINE_PLATFORM macOS)
 endif()
+set(RHINE_SCENE_POST_PROCESS OFF)
+set(RHINE_WARP_PROBE OFF)
+set(RHINE_MAC_MENU_BAR OFF)
+include("${CMAKE_CURRENT_LIST_DIR}/platforms/${RHINE_PLATFORM}.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/distributions/${RHINE_DISTRIBUTION}.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/Features.cmake")
 
 # 打包只消费当前构建目录的有效值，不从环境或 CMakeCache 二次推断。
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/rhine-distribution.json"
@@ -32,4 +28,4 @@ file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/rhine-distribution.json"
     \"sentry\": $<IF:$<BOOL:${RHINE_ENABLE_SENTRY}>,true,false>
 }
 ")
-message(STATUS "Rhine ${RHINE_DISTRIBUTION}: updater=${RHINE_ENABLE_UPDATER}, sentry=${RHINE_ENABLE_SENTRY}")
+message(STATUS "Rhine ${RHINE_PLATFORM}/${RHINE_DISTRIBUTION}: FidelityFX=${RHINE_ENABLE_FIDELITYFX}, updater=${RHINE_ENABLE_UPDATER}, sentry=${RHINE_ENABLE_SENTRY}")

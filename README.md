@@ -208,7 +208,7 @@ npm run share
 
 Android（Flutter）版本已拆分至独立仓库维护，本仓库仅维护基于 Qt / C++ 的 Windows、macOS、Linux 与 iOS / iPadOS 版本。
 
-iOS / iPadOS 构建需要对应的 Qt kit、Xcode 及平台工具链。部分功能（如 FSR3）依赖完整子模块，缺失时可能被跳过或导致构建失败。
+iOS / iPadOS 构建需要对应的 Qt kit、Xcode 及平台工具链。Windows 和 Linux 上的 FSR3 依赖相应子模块。macOS 与 iOS 使用 Metal 路径，无需构建 FidelityFX SDK。
 
 
 **Nix-build命令:**
@@ -227,6 +227,8 @@ nix-build --cores 6
 RHINE_DISTRIBUTION=community RHINE_ENABLE_UPDATER=OFF RHINE_ENABLE_SENTRY=OFF npm run build
 npm test
 ```
+
+[平台配置](cmake/platforms/) 和 [community 渠道](cmake/distributions/community.cmake) 共同决定可用功能。[公共开关](cmake/Features.cmake) 支持 `RHINE_ENABLE_UPDATER`、`RHINE_ENABLE_SENTRY`、`RHINE_ENABLE_SQL_CACHE`、`RHINE_ENABLE_D3D12_BACKEND` 和 `RHINE_ENABLE_FIDELITYFX`。npm 每次重置未显式传入的选项。使用 `node --test scripts/test-distribution.cjs` 可快速验证配置规则。
 
 要并存两套桌面构建，先用默认构建准备资源，再在独立目录验证裁剪。以下以 macOS 为例。
 

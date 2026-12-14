@@ -74,7 +74,20 @@ flowchart TD
 
 ## 配置与能力
 
-[Distribution.cmake](../cmake/Distribution.cmake) 在依赖查找前解析渠道。只接受 `community`。编译选项、公开版本号、编译优化和预装插件可以分别配置。遇到未知渠道直接停止。将来增加渠道时，应在这里校验强制禁用项，拒绝与渠道冲突的缓存值，避免沿用上次构建的开启状态。
+[Distribution.cmake](../cmake/Distribution.cmake) 在查找依赖前按目标系统加载配置。当前仅注册 `community`。正式版本号、优化等级和预装插件清单独立选择。
+
+1. [platforms](../cmake/platforms) 声明 `RHINE_PLATFORM_FEATURES` 和需要的原生资源组。Darwin 对应 macOS，iOS 和 iPadOS 共用 iOS。使用目标系统，交叉编译时不会套用构建主机的规则。
+2. [distributions/community.cmake](../cmake/distributions/community.cmake) 用 `RHINE_CHANNEL_FEATURES` 声明渠道允许的功能。要限制一个平台，只修改对应的平台清单。要限制整个渠道，修改渠道清单。
+3. [Features.cmake](../cmake/Features.cmake) 声明公共开关。平台和渠道共同允许的选项默认开启，可通过 `-DRHINE_ENABLE_名称=OFF` 关闭。其余选项有效值固定为 OFF，包括旧构建目录中缓存的 ON。不要用 CMakeCache 中的请求值推断成品能力。
+
+| 目标平台 | 更新器 | Sentry | SQL 缓存 | D3D12 | FidelityFX SDK | 专属资源 |
+| --- | --- | --- | --- | --- | --- | --- |
+| [macOS](../cmake/platforms/macOS.cmake) | 开 | 开 | 开 | 关 | 关 | Metal 时域与呈现、菜单栏图标 |
+| [iOS / iPadOS](../cmake/platforms/iOS.cmake) | 开 | 开 | 开 | 关 | 关 | Metal 时域与呈现 |
+| [Windows](../cmake/platforms/Windows.cmake) | 开 | 开 | 开 | 开 | 开 | ScenePostProcess 和 FSR1 |
+| [Linux](../cmake/platforms/Linux.cmake) | 开 | 关 | 开 | 关 | 开 | ScenePostProcess、FSR1 和重投影探针 |
+
+`RHINE_SCENE_POST_PROCESS`、`RHINE_WARP_PROBE`、`RHINE_MAC_MENU_BAR` 表示已有原生代码依赖的资源组，须与对应的编译分支一致。修改这三项时一并检查源文件、资源引用和链接。关闭 FidelityFX SDK 后，Windows 和 Linux 仍保留 FSR1 着色器回退。Apple 不编译 ScenePostProcess 和 Fsr3Backend，也不生成 FSR1 资源。
 
 | 选项 | community 默认 | 控制范围 |
 | --- | --- | --- |
@@ -82,9 +95,9 @@ flowchart TD
 | RHINE_ENABLE_SENTRY | Apple 和 Windows 开启，Linux 无 SDK | SDK、遥测实现、失败详情、诊断入口、桌面 helper 和许可证、iOS framework 与配套资源。是否实际采集还取决于端点与用户偏好 |
 | RHINE_ENABLE_SQL_CACHE | ON | 沿用 Qt Sql 和 SQLite 驱动探测，实际结果为 RHINE_SQL_CACHE。此项不保证部署工具剔除所有 SQL 插件 |
 | RHINE_ENABLE_D3D12_BACKEND | Windows 开启 | 原有 D3D12 后端和链接条件 |
-| RHINE_ENABLE_FIDELITYFX | ON | 原有 SDK 构建请求，实际后端还取决于子模块和平台 |
+| RHINE_ENABLE_FIDELITYFX | Windows 和 Linux 开启 | 原有 SDK 构建请求，实际后端还取决于子模块和平台 |
 
-桌面与 iOS 的 npm 入口通过 [distribution.cjs](../scripts/distribution.cjs) 传递渠道、更新器和 Sentry 选项。未提供的这三项会清除上次 npm 构建的缓存覆盖。直接调用 CMake 时遵循正常缓存语义。打包读取本次生成的 `rhine-distribution.json`，其中只含渠道、更新器与 Sentry 的有效值，随构建目录保存。应用启动不读取清单。macOS 主程序的 dSYM 放在各自构建目录的 `crash-symbol-archives/` 下，上传时必须与同一目录的二进制核对 UUID。桌面和 iOS 打包仍共享 `output/bridge-build` 暂存区，须串行执行。
+桌面与 iOS 的 npm 入口通过 [distribution.cjs](../scripts/distribution.cjs) 传递渠道及上表五个功能开关。未提供的参数会清除上次 npm 构建的相应缓存覆盖。直接调用 CMake 时遵循正常缓存语义。打包读取本次生成的 `rhine-distribution.json`，其中只含渠道、更新器与 Sentry 的有效值，随构建目录保存。应用启动不读取清单。macOS 主程序的 dSYM 放在各自构建目录的 `crash-symbol-archives/` 下，上传时必须与同一目录的二进制核对 UUID。桌面和 iOS 打包仍共享 `output/bridge-build` 暂存区，须串行执行。
 
 [PlaybackCapabilities](../Qt/src/PlaybackCapabilities.h) 描述启动时选择的输出路径。Qt 默认及 FFmpeg 路径支持受控 PCM 输出，其他 Qt 路径保守关闭相关选项。Apple 原生路径支持自动过渡，Windows FFmpeg 路径具备自动过渡和独占输出选项，两者能否同时工作仍受输出路由约束。设置表初始化和播放端使用相同选择规则，不在每帧调用设备探测。桌面两端按各自启动环境判断，尚无跨进程动态能力协商。
 
@@ -96,8 +109,9 @@ flowchart TD
 2. 每个可选模块使用同一条件控制依赖获取、源文件及 MOC、链接、入口和回归目标。涉及 QML 时在 `qt_add_qml_module` 前筛选文件，同时检查 import 扫描、资源和创建路径。涉及权限时同步选择 plist 片段、文件类型与平台注册。外置程序须同步处理暂存、签名、许可证及增量包残留。
 3. 使用独立目录对照默认与关闭构建，审查编译图、二进制、界面、资源和依赖。桌面执行 `qt_distribution_settings_regression` 和 [成品检查](../scripts/check-distribution.cjs)，再运行离线自测。iOS 打包通过 `scripts/audit-ios.py --distribution` 对照清单检查主程序、嵌入框架、许可证及隐私清单。标记扫描不能替代实际链接或设备验收。直接复用旧构建目录时，历史对象和测试可执行文件可能仍在构建目录内，禁止整目录分发。
 4. 桌面 PR 在 macOS 复用默认构建目录关闭更新与 Sentry，部署前用 `--expect trimmed` 检查原始包并验证设置、来源、市场、插件初始化和离线业务。恢复默认构建后，三端用 `--expect default` 检查交付包。两次预期独立于生成清单。设置测试应验证可操作性、状态变化、持久化和禁用路径。只在明确的视觉契约下检查相对布局或选中反馈，避免绑定具体像素、颜色和字体。后端设置用独立进程验证 FFmpeg 和回退配置，不代表真实音频设备验证。
-5. 新增渠道应增加独立构建与成品验收，确认禁用项不会回退到桌面默认实现。
-6. 桌面 `qt_provider_regression` 只链接 Qt Core，验证无插件来源、保留 ID、变体退出和卸载后路由及凭据规则清除。`RHINE_PLUGIN_CORE_SOURCES` 在应用中仍归共享播放源码。桌面 `qt_plugin_market_regression` 仅链接 Qt Core，独立验证包规则、市场来源和磁盘事务。不要给它补链业务宿主或 Node。完整流程由 `qt_offline` 和 `qt_plugin_initialization_regression` 覆盖，详见[插件系统](插件系统.md)。
+5. 新增渠道时在 `cmake/distributions/` 新建同名文件，在 `Distribution.cmake` 的 `RHINE_PROFILES` 注册名称。更新 [配置测试](../scripts/test-distribution.cjs)、[成品预期](../scripts/check-distribution.cjs) 和 CI 构建任务。未知渠道必须配置失败。新增可选功能时还要在 Features 和 npm 参数列表声明开关，按实际交付需求扩展打包清单。
+6. `node --test scripts/test-distribution.cjs` 在本机计算四个平台的选择规则。桌面与 iOS 成品审计共用 [audit_render.py](../scripts/audit_render.py)，检查应保留和应剔除的资源名。另需在真实目标上验证渲染行为。
+7. 桌面 `qt_provider_regression` 只链接 Qt Core，验证无插件来源、保留 ID、变体退出和卸载后路由及凭据规则清除。`RHINE_PLUGIN_CORE_SOURCES` 在应用中仍归共享播放源码。桌面 `qt_plugin_market_regression` 仅链接 Qt Core，独立验证包规则、市场来源和磁盘事务。不要给它补链业务宿主或 Node。完整流程由 `qt_offline` 和 `qt_plugin_initialization_regression` 覆盖，详见[插件系统](插件系统.md)。
 
 ## 后续阶段
 

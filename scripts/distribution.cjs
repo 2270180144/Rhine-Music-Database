@@ -2,10 +2,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 // npm 每次重设自己管理的选项，避免上次裁剪配置污染默认包。默认值由 CMake 决定。
-function distributionArgs() {
-    return ['RHINE_DISTRIBUTION', 'RHINE_ENABLE_UPDATER', 'RHINE_ENABLE_SENTRY'].map((key) =>
-        process.env[key] === undefined ? `-U${key}` : `-D${key}=${process.env[key]}`,
-    );
+function distributionArgs(env = process.env) {
+    return [
+        'RHINE_DISTRIBUTION',
+        'RHINE_ENABLE_UPDATER',
+        'RHINE_ENABLE_SENTRY',
+        'RHINE_ENABLE_SQL_CACHE',
+        'RHINE_ENABLE_D3D12_BACKEND',
+        'RHINE_ENABLE_FIDELITYFX',
+    ].map((key) => (env[key] === undefined ? `-U${key}` : `-D${key}=${env[key]}`));
 }
 
 function readDistribution(build) {

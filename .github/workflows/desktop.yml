@@ -102,6 +102,7 @@ jobs:
         if: runner.os == 'macOS'
         run: bash scripts/select-xcode.sh
       - name: Check out enabled graphics dependencies
+        if: runner.os != 'macOS'
         shell: bash
         run: git submodule update --init --recursive FidelityFX-SDK third_party/glslang
       - name: Check out pinned DXC source
@@ -115,9 +116,7 @@ jobs:
         shell: bash
         run: git submodule update --init --depth 1 -- third_party/ffmpeg
       - name: Check out glslang vendored dependencies
-        # 只有 Vulkan 分支会解析 glslang，但不在 macOS 上跳过：万一 runner 带了
-        # MoltenVK 让 find_package(Vulkan) 成立，跳过就等于把 FSR3 静默关掉，
-        # 而本步骤失败只是告警，多跑一次的代价远小于静默禁用。
+        if: runner.os != 'macOS'
         shell: bash
         run: |
           # glslang 16.x 用 known_good.json 而非 .gitmodules 固定依赖，因此

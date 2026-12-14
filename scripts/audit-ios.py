@@ -8,10 +8,13 @@ import plistlib
 import subprocess
 import sys
 
+from audit_render import audit_render
+
 app = pathlib.Path(sys.argv[1]).resolve()
 simulator = "--simulator" in sys.argv
 expected_platform = "IOSSIMULATOR" if simulator else "IOS"
 info = plistlib.loads((app / "Info.plist").read_bytes())
+audit_render((app / "RhineMusicDatabase").read_bytes(), "iOS")
 assert info["CFBundleIdentifier"] == "rhine.music.database"
 plugin_type = "rhine.music.database.plugin-package"
 assert info.get("UISupportsDocumentBrowser") and info.get("LSSupportsOpeningDocumentsInPlace")

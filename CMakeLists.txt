@@ -109,7 +109,9 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(taglib)
 # AMD FidelityFX（FSR3 组件 + Vulkan 后端，DX12 仅在 Windows 下接入）。 SDK 目标由 RhineMusicDatabase 链接，见文件末尾的
 # FidelityFX::SDK 段。
-include(cmake/FidelityFX.cmake)
+if(RHINE_ENABLE_FIDELITYFX)
+    include(cmake/FidelityFX.cmake)
+endif()
 # 仅需 Qt Core 的插件包、市场元数据和事务逻辑。
 set(RHINE_PLUGIN_CORE_SOURCES
     Qt/src/PluginInstaller.cpp
@@ -316,10 +318,6 @@ set(RHINE_APP_SOURCES
     Qt/src/render/MotionPass.cpp
     Qt/src/render/MotionPass.h
     Qt/src/render/RenderModePolicy.h
-    Qt/src/render/ScenePostProcess.cpp
-    Qt/src/render/ScenePostProcess.h
-    Qt/src/fsr/Fsr3Backend.cpp
-    Qt/src/fsr/Fsr3Backend.h
     Qt/src/render/SceneLayerHost.cpp
     Qt/src/render/SceneLayerHost.h
     Qt/src/render/PresentationWindow.cpp
@@ -335,6 +333,11 @@ set(RHINE_APP_SOURCES
 if(APPLE)
     list(APPEND RHINE_APP_SOURCES Qt/src/render/SceneTransformHistory.h
          Qt/src/render/MetalFramePresentation.h Qt/src/render/MetalFrameQueue.h)
+endif()
+if(RHINE_SCENE_POST_PROCESS)
+    list(APPEND RHINE_APP_SOURCES
+         Qt/src/render/ScenePostProcess.cpp Qt/src/render/ScenePostProcess.h
+         Qt/src/fsr/Fsr3Backend.cpp Qt/src/fsr/Fsr3Backend.h)
 endif()
 list(TRANSFORM RHINE_APP_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 if(APPLE)
@@ -477,7 +480,7 @@ endif()
 # 判负、vulkanUsable() 恒假，程序会静默回退到平台默认后端。子模块只提供头文件；
 # 系统装了 SDK 时优先用系统版本，避免两套头文件混用。运行期是否有可用设备仍由
 # vulkanDeviceAvailable() 探测决定。
-if(NOT Vulkan_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vulkan-headers/include/vulkan/vulkan.h")
+if(NOT APPLE AND NOT Vulkan_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vulkan-headers/include/vulkan/vulkan.h")
     target_include_directories(RhineMusicDatabase PRIVATE third_party/vulkan-headers/include)
 endif()
 set_source_files_properties(Qt/qml/Main.qml TARGET_DIRECTORY RhineMusicDatabase PROPERTIES QT_RESOURCE_ALIAS
@@ -516,6 +519,10 @@ qt_add_resources(
     Assets/animation/boot-tracks.json)
 qt_add_resources(RhineMusicDatabase "rhine_case" PREFIX "/models" BASE "Assets/models"
                  FILES Assets/models/glass-surface.png)
+set(RHINE_PLATFORM_ICONS)
+if(RHINE_MAC_MENU_BAR)
+    list(APPEND RHINE_PLATFORM_ICONS Assets/icons/menubar-infinity.png Assets/icons/menubar-infinity.svg)
+endif()
 qt_add_resources(
     RhineMusicDatabase
     "rhine_icons"
@@ -531,9 +538,15 @@ qt_add_resources(
     Assets/icons/icon-256.png
     Assets/icons/icon-512.png
     Assets/icons/icon-1024.png
-    Assets/icons/menubar-infinity.png
-    Assets/icons/menubar-infinity.svg)
-# 着色器按原通道顺序打包，所有后端使用同一份公式。 GLSL 130 兼容 Windows 随包的软件 OpenGL，其他后端仍保留原有版本。
+    ${RHINE_PLATFORM_ICONS})
+# Darwin 独立使用 MetalFX 和 MetalTemporalResolve。保留共享运动、合成与光学资源。
+set(RHINE_POST_SHADERS)
+if(RHINE_SCENE_POST_PROCESS)
+    list(APPEND RHINE_POST_SHADERS Qt/shaders/quad.vert Qt/shaders/copyColor.frag
+         Qt/shaders/aaFragment.frag Qt/shaders/taa.frag
+         Qt/shaders/fsr1_easu.frag Qt/shaders/fsr1_rcas.frag)
+endif()
+# GLSL 130 兼容 Windows 随包的软件 OpenGL，其他后端仍保留原有版本。
 qt_add_shaders(
     RhineMusicDatabase
     "rhine_shaders"
@@ -548,19 +561,22 @@ qt_add_shaders(
     MSL
     12
     FILES
-    Qt/shaders/quad.vert
-    Qt/shaders/copyColor.frag
+    ${RHINE_POST_SHADERS}
     Qt/shaders/lyricsBackdrop.vert
     Qt/shaders/lyricsBackdrop.frag
-    Qt/shaders/aaFragment.frag
-    Qt/shaders/taa.frag
     Qt/shaders/motion.vert
     Qt/shaders/velocity.frag
-    Qt/shaders/fsr1_easu.frag
-    Qt/shaders/fsr1_rcas.frag
     Qt/shaders/fgComposite.vert
     Qt/shaders/fgComposite.frag)
 # 唯一场景的烘焙材质与最终合成着色器
+set(RHINE_WARP_SHADERS)
+if(RHINE_WARP_PROBE)
+    list(APPEND RHINE_WARP_SHADERS
+         Qt/shaders/enhancement/opticalWarp.frag
+         Qt/shaders/enhancement/opticalWarpEarly.frag
+         Qt/shaders/enhancement/opticalWarpLate.frag
+         Qt/shaders/enhancement/opticalWarpDebug.frag)
+endif()
 set(RHINE_OPTICAL_SHADER_DEFINES)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE)
     list(APPEND RHINE_OPTICAL_SHADER_DEFINES RHINE_SINGLE_PASS_MOTION=1)
@@ -593,10 +609,7 @@ qt_add_shaders(
     Qt/shaders/enhancement/opticalQuad.vert
     Qt/shaders/enhancement/opticalSurface.frag
     Qt/shaders/enhancement/opticalFinalFragment.frag
-    Qt/shaders/enhancement/opticalWarp.frag
-    Qt/shaders/enhancement/opticalWarpEarly.frag
-    Qt/shaders/enhancement/opticalWarpLate.frag
-    Qt/shaders/enhancement/opticalWarpDebug.frag
+    ${RHINE_WARP_SHADERS}
     Qt/shaders/enhancement/opticalSurfaceNoMrt.frag)
 qt_add_shaders(
     RhineMusicDatabase
@@ -727,7 +740,7 @@ if(APPLE)
                 Qt/src/render/MetalRenderDiagnostics.mm Qt/src/render/MetalRenderDiagnostics.h
                 Qt/src/render/MetalTemporalResolve.cpp Qt/src/render/MetalTemporalResolve.h
                 Qt/src/render/FrameGenerator.h Qt/src/render/SceneResources.h)
-    if(NOT IOS)
+    if(RHINE_MAC_MENU_BAR)
         target_sources(RhineMusicDatabase PRIVATE Qt/src/MacMenuBar.mm)
     endif()
     target_link_libraries(RhineMusicDatabase PRIVATE "-framework Metal")
