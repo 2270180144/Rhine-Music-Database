@@ -139,7 +139,8 @@ impl Convolver {
 
                 self.write_pos[slot] = if pos + 1 >= taps { 0 } else { pos + 1 };
 
-                frame[ch] = (dry_s * dry + acc * wet).clamp(-1.0, 1.0);
+                // Rhine：保留中间浮点动态范围，避免在后置动态压缩与限幅器前发生硬削波。
+                frame[ch] = dry_s * dry + acc * wet;
             }
         }
     }

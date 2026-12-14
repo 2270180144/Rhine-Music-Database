@@ -310,8 +310,8 @@ pub unsafe extern "C" fn rhine_dsp_process(ptr: *mut Processor, samples: *mut f3
         for pair in pcm.chunks_exact_mut(2) {
             let mid = (pair[0] + pair[1]) * 0.5;
             let side = (pair[0] - pair[1]) * 0.5 * dsp.width;
-            pair[0] = (mid + side).clamp(-1.0, 1.0);
-            pair[1] = (mid - side).clamp(-1.0, 1.0);
+            pair[0] = mid + side;
+            pair[1] = mid - side;
         }
     }
     if let Some(effect) = &mut dsp.convolution {

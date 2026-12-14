@@ -231,4 +231,70 @@ int main() {
     rhine_dsp_process(dsp.get(), pcm.data(), 48000);
     check(std::all_of(pcm.begin(), pcm.end(), [](float x) { return std::isfinite(x) && x == 0; }),
           "silent input with effects");
+
+    // 验证限幅器前的声场加宽、空间效果与卷积不会提前硬削波至 [-1, 1]。
+    const std::vector<float> identical{0.80f, 0.80f, 0.55f, 0.55f, 0.40f, 0.40f};
+    RhineDspConfig baseConfig;
+    baseConfig.preampDb = 6.0f;
+    baseConfig.limiter = 1;
+    auto baseline = identical;
+    auto baseDsp = create(baseConfig);
+    rhine_dsp_process(baseDsp.get(), baseline.data(), 3);
+
+    auto sameOutput = [](const std::vector<float> &a, const std::vector<float> &b) {
+        if (a.size() != b.size()) {
+            return false;
+        }
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (std::abs(a[i] - b[i]) >= 1e-5f) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    RhineDspConfig wideConfig = baseConfig;
+    wideConfig.width = 1.25f;
+    auto widePcm = identical;
+    auto wideDsp = create(wideConfig);
+    rhine_dsp_process(wideDsp.get(), widePcm.data(), 3);
+    check(sameOutput(widePcm, baseline), "width preserves headroom before limiter");
+
+    RhineDspConfig fxConfig = baseConfig;
+    fxConfig.balance = 0.5f;
+    auto fxPcm = identical;
+    auto fxDsp = create(fxConfig);
+    rhine_dsp_process(fxDsp.get(), fxPcm.data(), 3);
+    for (size_t i = 1; i < fxPcm.size(); i += 2) {
+        check(std::abs(fxPcm[i] - baseline[i]) < 1e-5f, "spatial fx preserves headroom before limiter");
+    }
+
+    RhineDspConfig fxRawConfig;
+    fxRawConfig.preampDb = 6.0f;
+    fxRawConfig.balance = 0.5f;
+    auto fxRawPcm = identical;
+    auto fxRawDsp = create(fxRawConfig);
+    rhine_dsp_process(fxRawDsp.get(), fxRawPcm.data(), 3);
+    check(fxRawPcm[1] > 1.5f, "spatial fx retains float headroom without limiter");
+
+    RhineDspConfig convConfig = baseConfig;
+    convConfig.irRate = 48000;
+    convConfig.irChannels = 1;
+    convConfig.irMix = 1.0f;
+    convConfig.impulse = std::make_shared<const std::vector<float>>(std::initializer_list<float>{1.0f});
+    auto convPcm = identical;
+    auto convDsp = create(convConfig);
+    rhine_dsp_process(convDsp.get(), convPcm.data(), 3);
+    check(sameOutput(convPcm, baseline), "convolver preserves headroom before limiter");
+
+    RhineDspConfig convRawConfig;
+    convRawConfig.preampDb = 6.0f;
+    convRawConfig.irRate = 48000;
+    convRawConfig.irChannels = 1;
+    convRawConfig.irMix = 1.0f;
+    convRawConfig.impulse = convConfig.impulse;
+    auto convRawPcm = identical;
+    auto convRawDsp = create(convRawConfig);
+    rhine_dsp_process(convRawDsp.get(), convRawPcm.data(), 3);
+    check(convRawPcm[0] > 1.5f, "convolver retains float headroom without limiter");
 }

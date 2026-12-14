@@ -172,9 +172,10 @@ impl SpatialFx {
             out_l *= left_gain;
             out_r *= right_gain;
 
-            frame[0] = out_l.clamp(-1.0, 1.0);
+            // Rhine：保留中间浮点动态范围，避免在后置动态压缩与限幅器前发生硬削波。
+            frame[0] = out_l;
             if stereo {
-                frame[1] = out_r.clamp(-1.0, 1.0);
+                frame[1] = out_r;
             }
         }
     }
