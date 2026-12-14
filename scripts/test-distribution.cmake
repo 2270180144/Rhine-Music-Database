@@ -1,0 +1,12 @@
+# 仅计算配置，实际编译和资源检查由各平台的构建任务负责。
+cmake_minimum_required(VERSION 3.24)
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/Distribution.cmake")
+set(enabled)
+foreach(feature DSP UPDATER SENTRY SQL_CACHE D3D12_BACKEND FIDELITYFX)
+    if(RHINE_ENABLE_${feature})
+        list(APPEND enabled "${feature}")
+    endif()
+endforeach()
+if(NOT "${enabled}" STREQUAL "${EXPECTED}")
+    message(FATAL_ERROR "${RHINE_PLATFORM}: expected ${EXPECTED}, got ${enabled}")
+endif()

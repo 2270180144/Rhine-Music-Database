@@ -30,6 +30,10 @@ QJsonObject NativeScene::read(QString path) {
 }
 
 /** 原生场景只读取模型元数据与测量关键帧；几何由 QRhi 和拾取器按需加载。 */
+bool archiveSceneNeedsRebuild(bool sameCell, bool sameColumns) {
+    return !sameCell || !sameColumns;
+}
+
 NativeScene::NativeScene(QString root)
     : m_root(root), m_appearance(read(root + "/archive-cassette.json")),
       m_boot(read(":/animation/boot-tracks.json")), m_picking(root) {
@@ -433,7 +437,8 @@ void NativeScene::setArchiveColumns(QJsonArray columns, int position, int track)
             }
         }
     }
-    if (m_archiveEnabled && m_archiveCell == Cell{lane, row} && m_archiveColumns == next) {
+    const bool sameCell = m_archiveEnabled && m_archiveCell == Cell{lane, row};
+    if (!archiveSceneNeedsRebuild(sameCell, m_archiveColumns == next)) {
         return;
     }
     const auto priorKey = archiveSong(m_archiveCell, true)["key"].toString();

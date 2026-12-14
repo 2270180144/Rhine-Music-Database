@@ -87,33 +87,56 @@ void MusicLibrary::restoreIdentityName() {
                 changed();
             }
         },
-        valid(m_accountGeneration, &m_accountGeneration));
+        validAccountSource(m_accountGeneration));
 }
 
 void MusicLibrary::restoreCachedAccount() {
-    accountExpired = false;
     if (isLocal()) {
+        accountExpired = false;
         uid.clear();
         nickname = QStringLiteral("本地音乐");
         return;
     }
     if (isSiren()) {
+        accountExpired = false;
         uid.clear();
         nickname = QStringLiteral("本地收藏");
         return;
     }
     const auto authenticated = host->authenticated();
-    uid = authenticated ? host->preference("account-id-" + accountKey()) : QString();
-    nickname = authenticated ? identityNames.value(provider) : QStringLiteral("未登录");
-    if (authenticated && nickname.isEmpty()) {
-        nickname = QStringLiteral("正在恢复登录…");
+    if (authenticated) {
+        accountExpired = false;
+        uid = host->preference("account-id-" + accountKey());
+        nickname = identityNames.value(provider);
+        if (nickname.isEmpty()) {
+            nickname = QStringLiteral("正在恢复登录…");
+        }
+        return;
+    }
+    // 未认证时只用同一来源缓存的账号兜底：插件重载后同一个 uid 仍可显示，
+    // 换源后新来源没有账号缓存，不能沿用上一个来源的 uid/nickname。
+    // 登录已失效时不从缓存恢复，否则重载会把刚清掉的 uid 补回来、顶着失效身份发个人列请求。
+    if (accountExpired) {
+        uid.clear();
+        nickname = QStringLiteral("登录已失效");
+        return;
+    }
+    const auto cachedUid = host->preference("account-id-" + accountKey());
+    if (cachedUid.isEmpty()) {
+        uid.clear();
+        nickname = QStringLiteral("未登录");
+        return;
+    }
+    if (uid != cachedUid) {
+        uid = cachedUid;
+        nickname = QStringLiteral("未登录");
     }
 }
 
 /** 查询当前来源声明的功能与会员信息 */
 void MusicLibrary::refreshAccountFeatures() {
     const auto operations = ProviderRegistry::instance().descriptor(provider)["operations"].toObject();
-    const auto alive = valid(m_accountGeneration, &m_accountGeneration);
+    const auto alive = validAccountSource(m_accountGeneration);
     if (operations["capabilities"].toBool()) {
         api.call(
             "capabilities", {},
@@ -211,7 +234,7 @@ void MusicLibrary::restoreAccount(Completion done, bool bypassCache) {
                 done(result.ok());
             }
         },
-        valid(m_accountGeneration, &m_accountGeneration), bypassCache);
+        validAccountSource(m_accountGeneration), bypassCache);
 }
 
 /** 换来源先隔离旧请求并停止播放，再恢复目标来源的独立凭据和显示状态。 */
@@ -277,6 +300,7 @@ void MusicLibrary::switchProvider(QString source, QString variant, Completion do
     host->setPreference("provider", source);
     api.provider = source;
     player.refreshQualityPreference();
+    accountExpired = false;
     restoreCachedAccount();
     restoringAccount = false;
     m_pendingLane = -1;

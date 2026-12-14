@@ -70,6 +70,7 @@ int main(int argc, char **argv) {
         }
         defaultPlayer.control("stop");
     }
+    settings.setValue("panel/dsp-gain", -6);
     settings.setValue("panel/apple-smart-transition", "off");
     settings.sync();
     AudioPlayer player;
@@ -87,6 +88,10 @@ int main(int argc, char **argv) {
         qCritical() << "WASAPI start failed" << player.state();
         return failure(__LINE__);
     }
+    if (!waitFor([&] { return player.diagnosticState()["dspFrames"].toInt() > 0; })) {
+        return failure(__LINE__);
+    }
+    settings.setValue("panel/dsp-gain", -3);
     const auto beforeEnable = player.state()["position"].toLongLong();
     settings.setValue("panel/apple-smart-transition", "on");
     settings.sync();
@@ -120,7 +125,8 @@ int main(int argc, char **argv) {
         return failure(__LINE__);
     }
     const auto plan = player.diagnosticState();
-    if (!check(plan["transitionKind"].toInt() == int(AppleTransitionPlan::Kind::BeatMatch),
+    if (!check(plan["dspPreampDb"].toInt() == -6 &&
+                   plan["transitionKind"].toInt() == int(AppleTransitionPlan::Kind::BeatMatch),
                "Stable beats should produce a beat-matched WASAPI handoff")) {
         return failure(__LINE__);
     }
@@ -132,6 +138,8 @@ int main(int argc, char **argv) {
     }
     if (!check(committed == 1 && player.state()["ended"].toInt() == 0 && player.state()["playing"].toBool() &&
                    player.diagnosticState()["nativeTempoPrepared"].toBool() &&
+                   player.diagnosticState()["dspPreampDb"].toInt() == -3 &&
+                   !player.diagnosticState()["dspBypass"].toBool(true) &&
                    std::abs(player.state()["duration"].toLongLong() - 32300) < 3,
                "Handoff must commit once, retain prepared audio, and preserve the original duration")) {
         return failure(__LINE__);

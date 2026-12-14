@@ -89,55 +89,65 @@ void NativeHud::searchToolbar(double x, double y, double width) {
     fill(left, y + SearchBarTop, 3, SearchBarHeight, glassAccent(gold));
     text("QUERY / 检索词", left + 18, y + SearchBarTop + 10, 9, "regular", 0.08, muted);
 
-    const QStringList kinds{"song", "album", "playlist", "artist"};
-    const auto labels = m_music->isLocal() ? QStringList{"歌曲", "专辑", "文件夹", "歌手"}
-                                           : QStringList{"歌曲", "专辑", "歌单", "歌手"};
-    int activeKind = kinds.indexOf(m_music->searchKind);
-    if (activeKind < 0 && m_music->searchKind == "folder") {
-        activeKind = 2;
-    }
-    double cursor = left;
-    for (int index = 0; index < labels.size(); ++index) {
-        const auto label = labels.at(index);
-        const auto labelWidth = m_glyphs->width(label, 13, "regular");
-        const bool active = index == activeKind;
-        hit(cursor - 4, y + SearchTabTop, labelWidth + 8, SearchTabHeight,
-            "music:kind:" + QString::number(index), label);
-        text(label, cursor, y + SearchTabTop + 10, 13, active ? "demibold" : "regular", 0,
-             active ? ink() : muted);
-        if (active) {
-            fill(cursor, y + SearchTabTop + SearchTabHeight - 3, labelWidth, 3, gold);
+    if (isPlaylistSearchScoped()) {
+        const auto scopeTitle = m_playlistSearchScope ? m_playlistSearchScope->title : QString();
+        const auto label = scopeTitle.isEmpty() ? QStringLiteral("PLAYLIST SCOPE / 歌单内搜索")
+                                                : QStringLiteral("歌单内搜索 / ") + scopeTitle;
+        text(fit(label, 13, usable - 160, "demibold"), left, y + SearchTabTop + 10, 13, "demibold", 0, ink());
+        const auto badge = m_playlistSearchLoading ? QStringLiteral("读取中…") : QStringLiteral("完整歌单");
+        const auto badgeWidth = m_glyphs->width(badge, 11, "regular");
+        text(badge, x + width - SearchInset - badgeWidth, y + SearchTabTop + 11, 11, "regular", 0, muted);
+    } else {
+        const QStringList kinds{"song", "album", "playlist", "artist"};
+        const auto labels = m_music->isLocal() ? QStringList{"歌曲", "专辑", "文件夹", "歌手"}
+                                               : QStringList{"歌曲", "专辑", "歌单", "歌手"};
+        int activeKind = kinds.indexOf(m_music->searchKind);
+        if (activeKind < 0 && m_music->searchKind == "folder") {
+            activeKind = 2;
         }
-        cursor += labelWidth + SearchKindGap;
-    }
-
-    const bool songs =
-        std::any_of(m_music->lists[0].cbegin(), m_music->lists[0].cend(),
-                    [](const QJsonValue &value) { return value.toObject()["kind"].toString() == "song"; });
-    if (songs) {
-        const QStringList groupLabels{"原序", "歌手分组", "专辑分组"};
-        const QStringList groupKeys{"none", "artist", "album"};
-        QVector<double> widths;
-        double total = 0;
-        for (const auto &label : groupLabels) {
-            const auto labelWidth = m_glyphs->width(label, 11, "regular");
-            widths.append(labelWidth);
-            total += labelWidth;
-        }
-        total += SearchSortGap * (groupLabels.size() - 1);
-        double sortX = x + width - SearchInset - total;
-        fill(sortX - 16, y + SearchTabTop + 6, 1, SearchTabHeight - 12, faintInk(ink(), 0.18));
-        for (int index = 0; index < groupLabels.size(); ++index) {
-            const auto label = groupLabels.at(index);
-            const bool active = groupBy == groupKeys.at(index);
-            hit(sortX - 4, y + SearchTabTop, widths.at(index) + 8, SearchTabHeight,
-                "music:group:" + QString::number(index), label);
-            text(label, sortX, y + SearchTabTop + 11, 11, active ? "demibold" : "regular", 0,
+        double cursor = left;
+        for (int index = 0; index < labels.size(); ++index) {
+            const auto label = labels.at(index);
+            const auto labelWidth = m_glyphs->width(label, 13, "regular");
+            const bool active = index == activeKind;
+            hit(cursor - 4, y + SearchTabTop, labelWidth + 8, SearchTabHeight,
+                "music:kind:" + QString::number(index), label);
+            text(label, cursor, y + SearchTabTop + 10, 13, active ? "demibold" : "regular", 0,
                  active ? ink() : muted);
             if (active) {
-                fill(sortX, y + SearchTabTop + SearchTabHeight - 2, widths.at(index), 2, gold);
+                fill(cursor, y + SearchTabTop + SearchTabHeight - 3, labelWidth, 3, gold);
             }
-            sortX += widths.at(index) + SearchSortGap;
+            cursor += labelWidth + SearchKindGap;
+        }
+
+        const bool songs =
+            std::any_of(m_music->lists[0].cbegin(), m_music->lists[0].cend(),
+                        [](const QJsonValue &value) { return value.toObject()["kind"].toString() == "song"; });
+        if (songs) {
+            const QStringList groupLabels{"原序", "歌手分组", "专辑分组"};
+            const QStringList groupKeys{"none", "artist", "album"};
+            QVector<double> widths;
+            double total = 0;
+            for (const auto &label : groupLabels) {
+                const auto labelWidth = m_glyphs->width(label, 11, "regular");
+                widths.append(labelWidth);
+                total += labelWidth;
+            }
+            total += SearchSortGap * (groupLabels.size() - 1);
+            double sortX = x + width - SearchInset - total;
+            fill(sortX - 16, y + SearchTabTop + 6, 1, SearchTabHeight - 12, faintInk(ink(), 0.18));
+            for (int index = 0; index < groupLabels.size(); ++index) {
+                const auto label = groupLabels.at(index);
+                const bool active = groupBy == groupKeys.at(index);
+                hit(sortX - 4, y + SearchTabTop, widths.at(index) + 8, SearchTabHeight,
+                    "music:group:" + QString::number(index), label);
+                text(label, sortX, y + SearchTabTop + 11, 11, active ? "demibold" : "regular", 0,
+                     active ? ink() : muted);
+                if (active) {
+                    fill(sortX, y + SearchTabTop + SearchTabHeight - 2, widths.at(index), 2, gold);
+                }
+                sortX += widths.at(index) + SearchSortGap;
+            }
         }
     }
 
@@ -161,14 +171,35 @@ void NativeHud::searchResultList(double x, double y, double width) {
     const auto left = x + SearchInset;
     const auto usable = width - SearchInset * 2;
     const QRectF viewport(left, y + ResultListTop, usable, ResultListBottom - ResultListTop);
-    const auto values = rows(0);
+    const bool scoped = isPlaylistSearchScoped();
+    QVector<Row> values;
+    if (scoped) {
+        const auto directory = m_playlistSearchScope->directory;
+        const bool likedSearch = m_playlistSearchScope->lane == 1;
+        QJsonArray songs;
+        if (likedSearch) {
+            songs = m_music->lists[1];
+        } else if (directory) {
+            songs = directory->orderedSongs();
+        }
+        values.reserve(m_playlistSearchOrder.size());
+        for (const int position : m_playlistSearchOrder) {
+            if (position >= 0 && position < songs.size()) {
+                values.append({position, songs.at(position).toObject(), {}});
+            }
+        }
+    } else {
+        values = rows(0);
+    }
     const auto muted = mutedInk(ink());
     searchRowCount = int(values.size());
     const auto maximum = searchScrollMaximum();
     searchScroll = std::clamp(searchScroll, 0., maximum);
 
     if (values.isEmpty()) {
-        const auto message = m_music->sourceMessage(0);
+        const auto message =
+            scoped ? (m_playlistSearchStatus.isEmpty() ? QStringLiteral("没有匹配的歌曲") : m_playlistSearchStatus)
+                   : m_music->sourceMessage(0);
         text(fit(message, 18, usable, "demibold"), left, y + ResultListTop + 92, 18, "demibold");
         return;
     }
@@ -179,9 +210,10 @@ void NativeHud::searchResultList(double x, double y, double width) {
     const auto first = std::max(0, int(std::floor(searchScroll / ResultRowHeight)) - 1);
     const auto last = std::min(int(values.size()) - 1,
                                int(std::ceil((searchScroll + viewport.height()) / ResultRowHeight)) + 1);
+    const auto &highlightQuery = scoped ? m_playlistSearchQuery : m_music->keyword;
     for (int index = first; index <= last; ++index) {
         const auto rowY = y + ResultListTop + index * ResultRowHeight - searchScroll;
-        resultListRow(values.at(index), x, rowY, width, m_music->keyword, 0);
+        resultListRow(values.at(index), x, rowY, width, highlightQuery, 0);
     }
     restore();
     HudScroll::clipHits(hits, int(firstHit), viewport);
@@ -271,6 +303,27 @@ double NativeHud::searchTitle(const QString &title, const QString &query, double
 }
 
 void NativeHud::searchFooter(double x, double y, double width) {
+    if (isPlaylistSearchScoped()) {
+        if (m_playlistSearchLoaded == 0 && m_playlistSearchTotal == 0 && m_playlistSearchStatus.isEmpty()) {
+            return;
+        }
+        const auto muted = mutedInk(ink());
+        fill(x + SearchInset, y + SearchFooterY + 3, 5, 5, glassAccent(accent()));
+        text(fit(m_playlistSearchStatus, 10, width - 320, "regular"), x + SearchInset + 13, y + SearchFooterY, 10,
+             "regular", 0, muted);
+        const auto total = std::max(m_playlistSearchTotal, m_playlistSearchLoaded);
+        QString hint = QStringLiteral("全部已载入");
+        if (m_playlistSearchLoading) {
+            hint = QStringLiteral("正在加载…");
+        } else if (m_playlistSearchLoadFailed) {
+            hint = QStringLiteral("加载未完成");
+        }
+        const auto label = QStringLiteral("已载入 ") + QString::number(m_playlistSearchLoaded) + " / " +
+                           QString::number(total) + " · " + hint;
+        const auto labelWidth = m_glyphs->width(label, 9, "regular");
+        text(label, x + width - SearchInset - labelWidth, y + SearchFooterY, 9, "regular", 0.04, muted);
+        return;
+    }
     const auto loaded = int(m_music->lists[0].size());
     if (loaded == 0) {
         return;
@@ -851,6 +904,9 @@ double NativeHud::searchContentHeight() const {
 }
 
 void NativeHud::loadMoreSearchNearEnd() {
+    if (isPlaylistSearchScoped()) {
+        return;
+    }
     if (searchScroll >= searchScrollMaximum() - 160. && query.trimmed() == m_music->keyword &&
         !m_music->searchLoading && m_music->searchHasMore(m_searchTag)) {
         m_music->loadMoreSearch(m_searchTag);
@@ -871,8 +927,8 @@ void NativeHud::resetResultViews() {
 }
 
 void NativeHud::ensureSearchFilled() {
-    if (modal != "search" || closing || query.trimmed() != m_music->keyword || m_music->searchLoading ||
-        !m_music->searchHasMore(m_searchTag)) {
+    if (isPlaylistSearchScoped() || modal != "search" || closing || query.trimmed() != m_music->keyword ||
+        m_music->searchLoading || !m_music->searchHasMore(m_searchTag)) {
         return;
     }
     const auto values = rows(0);

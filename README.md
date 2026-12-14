@@ -1,5 +1,7 @@
 # RHINE MUSIC DATABASE
 
+**简体中文** · [English](README.en.md)
+
 **基于莱茵生命终端的音乐面板**
 
 本项目是对《明日方舟》特别映像「莱茵生命：访问」终端界面的非官方复刻。
@@ -104,6 +106,8 @@ iOS / iPadOS 需要使用自签工具安装，推荐使用 [iloader](https://git
 
 Linux 和 Windows 默认使用 FFmpeg 音频后端。Windows 设置 `QT_MEDIA_BACKEND=windows` 可临时使用原生后端。macOS 和 iOS / iPadOS 使用 AVPlayer 音频后端。
 
+Apple 平台可在设置的播放页调整均衡器、前级增益、耳机串馈、立体声音效、动态压缩和限幅。音效默认关闭，修改在下次载入音轨时生效。启用音效后，需要变速对拍的过渡改用原速淡入淡出。仅处理单声道或双声道 Float32 音频，无法取得可处理音轨时保持原声。
+
 
 
 ## 功能列表
@@ -201,14 +205,14 @@ npm run share
 
 **平台产物：**
 
-- **Windows x64：** Inno Setup 安装程序（`.exe`），支持 D3D12 / FidelityFX FSR3。
-- **macOS：** 使用 Xcode 工具链构建与打包。
+- **Windows x64：** Inno Setup 安装程序（`.exe`），支持 D3D12 / FidelityFX FSR3。WASAPI 音频处理依赖稳定版 Rust（rustup），构建前运行 `rustup target add x86_64-pc-windows-msvc`。
+- **macOS：** 使用 Xcode 工具链构建与打包。Apple 音频处理依赖稳定版 Rust（rustup），macOS 需要宿主目标，iOS 真机运行 `rustup target add aarch64-apple-ios`，Apple Silicon 模拟器运行 `rustup target add aarch64-apple-ios-sim`。
 - **Linux x86_64：** AppImage，默认采用 DwarFS 压缩；另支持 NixOS 原生构建（`nix-build`）。
 - **iOS / iPadOS：** `npm run build:ios`，生成待签名的 IPA。
 
 Android（Flutter）版本已拆分至独立仓库维护，本仓库仅维护基于 Qt / C++ 的 Windows、macOS、Linux 与 iOS / iPadOS 版本。
 
-iOS / iPadOS 构建需要对应的 Qt kit、Xcode 及平台工具链。部分功能（如 FSR3）依赖完整子模块，缺失时可能被跳过或导致构建失败。
+iOS / iPadOS 构建需要对应的 Qt kit、Xcode 及平台工具链。Windows 和 Linux 上的 FSR3 依赖相应子模块。macOS 与 iOS 使用 Metal 路径，无需构建 FidelityFX SDK。
 
 
 **Nix-build命令:**
@@ -218,6 +222,30 @@ git clone --recurse-submodules https://github.com/Rhine-Music-Database/Rhine-Mus
 cd Rhine-Music-Database/
 nix-build --cores 6
 ```
+
+### 发行配置
+
+默认渠道为 `community`。沿用上面的依赖准备步骤，`npm run build` 和 `npm run build:ios` 默认保留各平台原有功能。以下为 POSIX shell 示例，直接运行 CMake 时使用同名 `-D` 参数。
+
+```sh
+RHINE_DISTRIBUTION=community RHINE_ENABLE_UPDATER=OFF RHINE_ENABLE_SENTRY=OFF npm run build
+npm test
+```
+
+[平台配置](cmake/platforms/) 和 [community 渠道](cmake/distributions/community.cmake) 共同决定可用功能。[公共开关](cmake/Features.cmake) 支持 `RHINE_ENABLE_UPDATER`、`RHINE_ENABLE_SENTRY`、`RHINE_ENABLE_DSP`、`RHINE_ENABLE_SQL_CACHE`、`RHINE_ENABLE_D3D12_BACKEND` 和 `RHINE_ENABLE_FIDELITYFX`。npm 每次重置未显式传入的选项。使用 `node --test scripts/test-distribution.cjs` 可快速验证配置规则。
+
+要并存两套桌面构建，先用默认构建准备资源，再在独立目录验证裁剪。以下以 macOS 为例。
+
+```sh
+cmake -S . -B output/trim -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_PREFIX_PATH="$HOME/Qt/6.12.0/macos" -DRHINE_PACKAGE_APP=OFF \
+    -DRHINE_ENABLE_UPDATER=OFF -DRHINE_ENABLE_SENTRY=OFF
+cmake --build output/trim
+ctest --test-dir output/trim --output-on-failure -R '^qt_(distribution_settings_regression|offline)$'
+node scripts/check-distribution.cjs output/trim output/trim/RhineMusicDatabase.app
+```
+
+`--plugins=core` 只选择预装内容，仍包含插件系统和 Node。商店渠道尚未启用。完整选择规则、模块依赖图与新增模块验收见[架构与发行配置](docs/ARCHITECTURE.md)。
 
 ### 调试
 
@@ -238,6 +266,8 @@ npm run preview   # QML 实时预览（需对应 Qt 工具）
 ```
 
 `npm test` 覆盖播放状态、账号隔离、输入法交互、窗口行为、依赖锁定及打包资源等核心功能，但**无法替代真实账号、在线音源及跨平台实机测试**。
+
+桌面构建后可单独运行 `ctest --test-dir output/qt-build --output-on-failure --no-tests=error -R "^qt_(provider_|plugin_)"`，检查来源注册与移除、账号隔离、市场解析、安装事务及登录后的初始化交互。完整的本地导入和升级回归见[插件系统](docs/插件系统.md)。
 
 项目使用 Qt RHI 私有接口，升级 Qt 后需重新编译并验证兼容性。
 

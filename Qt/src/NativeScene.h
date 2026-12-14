@@ -20,6 +20,9 @@
 
 class NativeViewer;
 
+/// 相同单元格且列内容未变化时不重建曲库场景，避免无关状态更新触发全场景重绘。
+bool archiveSceneNeedsRebuild(bool sameCell, bool sameColumns);
+
 class NativeScene {
   public:
     explicit NativeScene(QString root);

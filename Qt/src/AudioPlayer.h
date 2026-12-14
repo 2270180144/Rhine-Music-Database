@@ -58,6 +58,9 @@ class AudioPlayer {
     std::function<void(QJsonArray)> spectrumChanged;
     std::function<void(const QString &, const QJsonObject &)> diagnosticEvent;
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if RHINE_DSP
+    void refreshDsp();
+#endif
     bool prepareAppleTransition(const QUrl &next, bool offline, bool alternative, const QString &provider,
                                 CacheOptions nextCacheOptions = {});
     void cancelAppleTransition();
@@ -160,6 +163,13 @@ class AudioPlayer {
     void checkPlaybackHealth();
     QJsonObject streamTransportState() const;
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    QTimer manualFade;
+    QElapsedTimer fadeClock;
+    float manualGain = 1, fadeFrom = 1;
+    bool fadingOut = false;
+    int fadeMs = 0;
+    void setManualGain(float gain);
+    void stopManualFade();
     bool useApplePlayback = true; // Qt 输出回归使用独立的测试路径。
     bool hasNativePlayback() const;
     QUrl appleSource;

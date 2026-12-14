@@ -86,6 +86,7 @@ class ResponsiveHudLayout {
         QString icon;
     };
     struct SettingsPage {
+        QString tuningTab;
         SettingsCard::Model model;
         QVector<SettingsCategory> categories;
         QList<SettingsMatch> matches;

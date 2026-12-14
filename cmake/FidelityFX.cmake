@@ -42,7 +42,6 @@ set(RHINE_FFX_COMPAT_HEADER "${CMAKE_CURRENT_LIST_DIR}/ffx_linux_compat.h")
 set(RHINE_FFX_SDK_PIN "c6efa6bf7f2027b3ec94f28578bb5965eabb9e55")
 set(RHINE_FFX_FSR_PIN "a21ffb8f6c13233ba336352bdff293894c706575")
 
-option(RHINE_ENABLE_FIDELITYFX "Build the vendored FidelityFX SDK (FSR3 host components and backends)" ON)
 
 if(NOT RHINE_ENABLE_FIDELITYFX)
     message(STATUS "FidelityFX: disabled by RHINE_ENABLE_FIDELITYFX=OFF")

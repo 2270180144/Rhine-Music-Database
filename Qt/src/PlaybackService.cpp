@@ -782,7 +782,7 @@ bool PlaybackService::playerCommand(const QString &method, const QJsonObject &ar
     } else if (method == "toggle") {
         m_player.toggle();
     } else if (method == "pause") {
-        m_player.setPaused(arguments["paused"].toBool());
+        m_player.setPaused(arguments["paused"].toBool(), arguments["manual"].toBool());
     } else if (method == "seek") {
         m_player.seek(arguments["value"].toDouble());
     } else if (method == "volume") {

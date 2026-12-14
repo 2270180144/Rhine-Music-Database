@@ -9,8 +9,11 @@ on:
         type: string
 
 permissions:
-  actions: read
-  contents: write
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ inputs.tag }}
+  SOURCE_SHA: ${{ github.sha }}
 
 concurrency:
   group: publish-${{ inputs.tag }}
@@ -18,14 +21,18 @@ concurrency:
 
 jobs:
   prepare:
+    # 预检需要看见未发布草稿。
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
       - name: Validate release version
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag }}
-          SOURCE_SHA: ${{ github.sha }}
         run: node scripts/publish-release.cjs --check
 
   build:
@@ -38,28 +45,31 @@ jobs:
       SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
 
   release:
-    needs: [prepare, build]
+    needs: build
+    permissions:
+      actions: read
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          sparse-checkout: scripts
+          persist-credentials: false
       - name: Download versioned builds from this run
         uses: actions/download-artifact@v4
         with:
           pattern: RHINE-MUSIC-DATABASE-*
           path: artifacts
       - name: Collect exact release packages
-        env:
-          RELEASE_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
           mkdir release
+          shopt -s nullglob
           for platform in $(node -p "require('./scripts/release-version.cjs').distributionPlatforms.join(' ')"); do
             name="RhineMusicDatabase-${RELEASE_TAG}-${platform}"
-            mapfile -t files < <(find artifacts -type f -name "$name")
-            [[ "${#files[@]}" -eq 1 ]] || { echo "Missing or ambiguous package: $name"; exit 1; }
-            cp "${files[0]}" "release/$name"
+            files=(artifacts/*/"$name")
+            [[ "${#files[@]}" -eq 1 && -f "${files[0]}" ]] || { echo "Missing or ambiguous package: $name"; exit 1; }
+            mv "${files[0]}" "release/$name"
           done
           chmod 0755 release/*.AppImage
           node scripts/create-update-feed.cjs release "$RELEASE_TAG"
@@ -67,6 +77,4 @@ jobs:
       - name: Upload, verify and publish release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag }}
-          SOURCE_SHA: ${{ github.sha }}
         run: node scripts/publish-release.cjs

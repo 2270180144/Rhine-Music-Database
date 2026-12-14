@@ -38,7 +38,7 @@ int main(int argc, char **argv) {
     }
 #endif
     QGuiApplication application(argc, argv);
-    QCoreApplication::setApplicationVersion(AppUpdater::currentVersion());
+    QCoreApplication::setApplicationVersion(AppIdentity::currentVersion());
     QCoreApplication::setOrganizationName(AppIdentity::Organization);
     QCoreApplication::setOrganizationDomain(AppIdentity::Id);
     QCoreApplication::setApplicationName(AppIdentity::Id);

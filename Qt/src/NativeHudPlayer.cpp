@@ -68,6 +68,8 @@ void NativeHud::playerBar(double width) {
     state.seekable = player.state["seekable"].toBool();
     state.applicationVolume = PlatformFeatures::ApplicationVolume;
     state.musicVideo = PlatformFeatures::MusicVideo;
+    state.musicVideoActive = m_musicVideoActive;
+    state.lyricsActive = lyricsMode && state.hasTrack;
     state.sleepTimerActive = m_sleepTimer.active();
     state.sleepTimerWaitingTrack = m_sleepTimer.waitingForTrackEnd();
     state.sleepTimerAnimTime = reduced ? -1. : lastTime;

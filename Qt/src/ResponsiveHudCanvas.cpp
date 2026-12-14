@@ -1,4 +1,5 @@
 #include "ResponsiveHudCanvas.h"
+#include "PlaybackCapabilities.h"
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -239,6 +240,7 @@ void ResponsiveHudCanvas::icon(QString name, double x, double y, double size, QJ
     static const QHash<QString, QString> paths{
         {"search", "M 21 21 L 16 16 M 18 10 C 18 14.4 14.4 18 10 18 C 5.6 18 2 14.4 2 10 C 2 5.6 5.6 2 10 2 "
                    "C 14.4 2 18 5.6 18 10 Z"},
+        {"equalizer", "M 4 9 V 15 M 8 4 V 20 M 12 7 V 17 M 16 2 V 22 M 20 8 V 16"},
         {"settings", "M 4 6 L 20 6 M 4 12 L 20 12 M 4 18 L 20 18 M 8 3 L 8 9 M 16 9 L 16 15 M 10 15 L 10 21"},
         {"back", "M 15 5 L 8 12 L 15 19"},
         {"left", "M 20 12 L 4 12 L 10 6 M 4 12 L 10 18"},
@@ -493,6 +495,10 @@ void ResponsiveHudCanvas::header(QString title, bool back, bool libraryBack, boo
     }
     if (!showSettings) {
         return;
+    }
+    if (PlaybackCapabilities::tuningAvailable()) {
+        icon("equalizer", 297, 79);
+        hit({285, 66, 44, 44}, "tuning", "声学调音");
     }
     icon("settings", 341, 79);
     hit({329, 66, 44, 44}, "settings", "设置");

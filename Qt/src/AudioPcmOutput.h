@@ -2,6 +2,11 @@
 #include "AudioOutputFormat.h"
 #include "AudioResampler.h"
 #include "WindowsAudioOutput.h"
+#if defined(Q_OS_WIN) && RHINE_DSP
+#include "../audio-dsp/RhineDsp.h"
+#include <optional>
+class WindowsDsp;
+#endif
 #include <QAudioSink>
 #include <QElapsedTimer>
 #include <QJsonObject>
@@ -23,6 +28,12 @@ class AudioPcmOutput {
     void setVolume(float volume);
     qint64 position() const;
     QJsonObject snapshot() const;
+#if defined(Q_OS_WIN) && RHINE_DSP
+    void updateDsp(const RhineDspConfig *config);
+    void setDsp(const std::optional<RhineDspConfig> &config) {
+        dspConfig = config;
+    }
+#endif
     void setExclusive(bool enabled) {
         exclusive = enabled;
     }
@@ -56,6 +67,16 @@ class AudioPcmOutput {
     std::unique_ptr<AudioResampler> resampler;
     std::unique_ptr<QAudioSink> sink;
 #ifdef Q_OS_WIN
+    // 记录新速度对应的输出时间，已经排队的旧音频仍按原速推进。
+    struct SpeedChange {
+        qint64 outputUs;
+        bool tuned;
+    };
+    QList<SpeedChange> speedChanges;
+#if RHINE_DSP
+    std::optional<RhineDspConfig> dspConfig;
+    std::unique_ptr<WindowsDsp> dsp;
+#endif
     std::unique_ptr<WindowsAudioOutput> native;
     int wasapiError = 0;
     quint64 nativeSubmittedFrames = 0;

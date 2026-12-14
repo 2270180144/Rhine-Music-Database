@@ -16,8 +16,6 @@ class AppUpdater : public QObject {
     QString status() const;
     QString latestVersion() const;
     bool available() const;
-    static QString currentVersion();
-    static QString commitTitle();
     static QString platformAsset();
     static bool isNewer(const QString &candidate, const QString &current);
     static QJsonObject selectRelease(const QJsonObject &release, const QString &platform,

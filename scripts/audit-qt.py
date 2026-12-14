@@ -9,6 +9,8 @@ import pathlib
 import subprocess
 import sys
 
+from audit_render import audit_render
+
 app = pathlib.Path(sys.argv[1]).resolve()
 # 根据产物类型选择静态审计规则，允许在构建主机检查另一平台的部署目录。
 mac = app.suffix.lower() == ".app"
@@ -24,6 +26,7 @@ else:
     resources = app / "resources"
     executable = app / "RHINE MUSIC DATABASE.exe"
 assert executable.is_file()
+audit_render(executable.read_bytes(), "macOS" if mac else "Linux" if linux else "Windows")
 if mac:
     service_app = app / "Contents/Helpers/RhinePlaybackService.app"
     service = service_app / "Contents/MacOS/RhinePlaybackService"
@@ -58,6 +61,8 @@ for pattern in (
     "windows-audio-snapshot.ps1",
     "AudioRouteProbe*",
     "RhinePlatformRegression*",
+    "RhineProviderRegression*",
+    "RhinePluginMarketRegression*",
     "RhineDesktopFixture*",
 ):
     assert not list(app.rglob(pattern)), (
