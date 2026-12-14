@@ -12949,6 +12949,20 @@ bool checkSearchScrollFollow(const QString &root, Glyphs &glyphs, const QJsonObj
     music->frame = frame;
     constexpr double width = 393. * 1080 / 852;
     hud.draw(frame, width, 1);
+    const auto homeState = hud.state();
+    const auto homeClip = homeState["inputClip"].toObject();
+    const double homeUnit = homeState["compactUnit"].toDouble();
+    if (!homeState["compactScrollRect"].isNull()
+        && !homeState["compactScrollRect"].toObject().isEmpty()) {
+        qCritical() << "Expected empty compactScrollRect on compact home:" << homeState["compactScrollRect"];
+        return false;
+    }
+    if (homeClip["x"].toDouble() != 0. || homeClip["y"].toDouble() != 0.
+        || std::abs(homeClip["width"].toDouble() - 393. * homeUnit) > 0.5
+        || std::abs(homeClip["height"].toDouble() - 1080.) > 0.5) {
+        qCritical() << "Fallback inputClip height must be full stage 1080:" << homeClip << "unit" << homeUnit;
+        return false;
+    }
     hud.action("mobile:playlist-search");
     hud.draw(frame, width, 2);
     hud.setQuery("Remote");
@@ -13010,12 +13024,10 @@ bool checkSearchScrollFollow(const QString &root, Glyphs &glyphs, const QJsonObj
     }
     hud.draw(frame, 1920., 7);
     const auto desktop = hud.state();
-    const auto desktopClip = desktop["inputClip"].toObject();
-    const double desktopUnit = desktop["compactUnit"].toDouble();
-    if (std::abs(desktopClip["height"].toDouble() - 1080. * desktopUnit) > 0.5
-        || std::abs(desktopClip["width"].toDouble() - 393. * desktopUnit) > 0.5
-        || desktopClip["x"].toDouble() != 0. || desktopClip["y"].toDouble() != 0.) {
-        qCritical() << "Desktop search input clip is not the full stage:" << desktopClip << "unit" << desktopUnit;
+    if (desktop["compactLayout"].toBool() || desktop.contains("inputClip")
+        || desktop["inputWidth"].toDouble() <= 0. || desktop["inputHeight"].toDouble() <= 0.) {
+        qCritical() << "Desktop search input state is unexpected:" << desktop["compactLayout"]
+                    << desktop.contains("inputClip") << desktop["inputWidth"] << desktop["inputHeight"];
         return false;
     }
     qInfo() << "Search scroll follow checks passed";

@@ -795,7 +795,9 @@ Item {
             readonly property bool playlistSearch: rhine.state.playlistSearchActive === true
             readonly property bool playlistPageSearch: rhine.state.playlistSearchScoped === true
             readonly property bool modalSearch: rhine.state.modal === "search" || rhine.state.modal === "saved"
+            readonly property bool searchSessionActive: modalSearch || playlistSearch
             readonly property bool aggregateSearch: rhine.state.aggregateSearch === true
+            property bool wasSessionActive: false
             readonly property real inputOffset: playlistSearch ? 0 : (rhine.state.modalOffset || 0)
             readonly property real searchFontSize: {
                 if (playlistSearch) {
@@ -834,13 +836,29 @@ Item {
             leftPadding: overlay.compactLayout ? 0 : (playlistSearch ? 14 : 18) * overlay.stageScale
             rightPadding: 14 * overlay.stageScale
             renderType: Text.NativeRendering
-            visible: (modalSearch || playlistSearch) && (!overlay.compactLayout || rhine.state.compactInputVisible === true)
+            visible: searchSessionActive && (!overlay.compactLayout || rhine.state.compactInputVisible === true)
                 && width > 0 && height > 0
             enabled: !rhine.state.closing
             x: (rhine.state.inputX || 0) * overlay.stageScale - searchViewport.x
             y: ((rhine.state.inputY || 0) + inputOffset) * overlay.stageScale - searchViewport.y
             width: (rhine.state.inputWidth || 0) * overlay.stageScale
             height: (rhine.state.inputHeight || 0) * overlay.stageScale
+            // Item.clip 仅裁剪绘制，不裁剪指针命中；滚动超出视口的部分需同步屏蔽点击。
+            containmentMask: QtObject {
+                function contains(point) {
+                    if (point.x < 0 || point.x > searchInput.width
+                        || point.y < 0 || point.y > searchInput.height) {
+                        return false;
+                    }
+                    if (!searchViewport.clipped) {
+                        return true;
+                    }
+                    const viewportX = point.x + searchInput.x;
+                    const viewportY = point.y + searchInput.y;
+                    return viewportX >= 0 && viewportX <= searchViewport.width
+                        && viewportY >= 0 && viewportY <= searchViewport.height;
+                }
+            }
             font.family: rhineFontFamily
             font.pixelSize: Math.min(searchFontSize * overlay.stageScale * overlay.textScale,
                                      Math.max(searchFontSize * overlay.stageScale, height - 8 * overlay.stageScale))
@@ -858,10 +876,19 @@ Item {
                 }
             }
             onTextEdited: rhine.query(text)
+            onSearchSessionActiveChanged: {
+                if (!searchSessionActive) {
+                    wasSessionActive = false;
+                }
+            }
             onVisibleChanged: {
                 if (visible) {
                     syncTextFromState();
-                    if (!rhine.state.compactAggregateSearch || !overlay.ios) {
+                    const enteringSession = !wasSessionActive;
+                    wasSessionActive = searchSessionActive;
+                    // 紧凑模式下滚出再滚回属于同一搜索会话，不重复抢焦点，避免 iOS 自动拉起软键盘。
+                    if ((!rhine.state.compactAggregateSearch || !overlay.ios)
+                        && (!overlay.compactLayout || enteringSession)) {
                         forceActiveFocus();
                     }
                 } else {
