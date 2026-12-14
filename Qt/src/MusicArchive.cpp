@@ -625,14 +625,12 @@ void MusicLibrary::refreshArchive() {
         }
     }
     if (!m_archiveEntries.contains(m_archiveKey)) {
-        const bool removedWhileOpen = !m_archiveKey.isEmpty() && directory && directory->parent != nullptr;
-        if (!m_archiveKey.isEmpty() && directory) {
+        const bool removedWhileOpen = !m_archiveKey.isEmpty() && directory && directory->parent == nullptr;
+        if (removedWhileOpen) {
             directory.reset();
             directoryLoading = directoryInfo = false;
             ++m_directoryGeneration;
-        }
-        if (removedWhileOpen) {
-            // 插件删掉了正在看的歌单：不保留无源的空目录，退回总览并说明原因。
+            // 插件删掉了正在看的顶层歌单：不保留无源的空目录，退回总览并说明原因。
             status = QStringLiteral("歌单已被插件移除，已返回总览");
         }
         m_archiveKey.clear();

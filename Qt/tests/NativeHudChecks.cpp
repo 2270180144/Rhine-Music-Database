@@ -1552,6 +1552,65 @@ bool checkPluginReloadClearsInflightArchiveLoad(const QString &root, const QJson
     return true;
 }
 
+/** 顶层歌单被移除时应退回总览并提示；嵌套子目录不应被误删。 */
+bool checkArchiveRemovedWhileOpen(const QString &root, const QJsonObject &content) {
+    Host host(root, true);
+    auto &registry = ProviderRegistry::instance();
+    QJsonArray previous;
+    for (const auto &id : registry.ids()) {
+        const auto manifest = registry.manifest(id);
+        if (!manifest.isEmpty()) {
+            previous.append(QJsonObject{{"manifest", manifest}});
+        }
+    }
+    const auto restoreRegistry = qScopeGuard([&] { registry.load(root, previous); });
+    const QString id = "reload-remove-test";
+    auto manifests = previous;
+    QJsonObject manifest{{"id", id}};
+    manifest["display"] = QJsonObject{{"name", id}};
+    manifest["capabilities"] = QJsonObject{};
+    manifests.append(QJsonObject{{"manifest", manifest}});
+    registry.load(root, manifests);
+
+    // 场景 A：正在浏览顶层歌单时歌单被移除，应重置 directory 并设置提示文案。
+    {
+        MusicLibrary music(&host, content);
+        music.provider = music.api.provider = id;
+        music.lists[2] = QJsonArray{QJsonObject{{"kind", "playlist"}, {"id", "pl-1"}, {"key", "playlist:pl-1"},
+                                                {"title", "歌单A"}, {"provider", id}, {"trackCount", 1}}};
+        music.refreshArchive();
+        if (!music.directory || music.directory->parent != nullptr) {
+            qCritical() << "Expected top-level archive directory";
+            return false;
+        }
+        music.lists[2] = {};
+        music.refreshArchive();
+        if (music.directory != nullptr || music.status != QStringLiteral("歌单已被插件移除，已返回总览")) {
+            qCritical() << "Top-level removal did not reset directory or status:"
+                        << "dir=" << bool(music.directory) << "status=" << music.status;
+            return false;
+        }
+    }
+    // 场景 B：正在浏览嵌套子目录（parent != nullptr）时，不应被误判为顶层歌单移除并强行清空。
+    {
+        MusicLibrary music(&host, content);
+        music.provider = music.api.provider = id;
+        music.lists[2] = QJsonArray{QJsonObject{{"kind", "playlist"}, {"id", "pl-1"}, {"key", "playlist:pl-1"},
+                                                {"title", "歌单A"}, {"provider", id}, {"trackCount", 1}}};
+        music.refreshArchive();
+        auto nested = std::make_shared<MusicDirectory>();
+        nested->parent = music.directory;
+        music.directory = nested;
+        music.lists[2] = {};
+        music.refreshArchive();
+        if (music.directory != nested) {
+            qCritical() << "Nested directory was unexpectedly cleared when archive column was removed";
+            return false;
+        }
+    }
+    return true;
+}
+
 bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     if (!PlatformFeatures::PagedSongDetail) {
         return true;
@@ -12819,6 +12878,10 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--plugin-reload-inflight-archive")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkPluginReloadClearsInflightArchiveLoad(root, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--archive-removed-while-open")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkArchiveRemovedWhileOpen(root, content) ? 0 : 1;
     }
     if (application.arguments().contains("--album-scroll-rail")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
