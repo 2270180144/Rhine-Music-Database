@@ -178,6 +178,12 @@ MusicApi::Valid MusicLibrary::valid(quint64 token, const quint64 *counter) {
     return [owner = QPointer(this), token, counter] { return owner && *counter == token; };
 }
 
+MusicApi::Valid MusicLibrary::validAccountSource(quint64 accountToken) {
+    return [owner = QPointer(this), accountToken, sourceToken = m_sourceGeneration] {
+        return owner && owner->m_accountGeneration == accountToken && owner->m_sourceGeneration == sourceToken;
+    };
+}
+
 void MusicLibrary::changed() {
     changed(Change::General);
 }

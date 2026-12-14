@@ -1552,6 +1552,45 @@ bool checkPluginReloadClearsInflightArchiveLoad(const QString &root, const QJson
     return true;
 }
 
+/** 插件重载后，账号代数不变但来源代数递增，账号资料与能力查询的在途守卫必须失效。 */
+bool checkPluginReloadAccountRequests(const QString &root, const QJsonObject &content) {
+    Host host(root, true);
+    auto &registry = ProviderRegistry::instance();
+    QJsonArray previous;
+    for (const auto &id : registry.ids()) {
+        const auto manifest = registry.manifest(id);
+        if (!manifest.isEmpty()) {
+            previous.append(QJsonObject{{"manifest", manifest}});
+        }
+    }
+    const auto restoreRegistry = qScopeGuard([&] { registry.load(root, previous); });
+    const QString id = "reload-account-guard-test";
+    auto manifests = previous;
+    QJsonObject manifest{{"id", id}};
+    manifest["display"] = QJsonObject{{"name", id}};
+    manifest["capabilities"] = QJsonObject{};
+    manifests.append(QJsonObject{{"manifest", manifest}});
+    registry.load(root, manifests);
+
+    MusicLibrary music(&host, content);
+    music.provider = music.api.provider = id;
+    const auto accountGen = music.accountGeneration();
+    const auto sourceGen = music.sourceGeneration();
+    const auto guard = music.validAccountSource(accountGen);
+    if (!guard()) {
+        qCritical() << "Expected validAccountSource guard to be active before reload";
+        return false;
+    }
+    music.reloadPluginState();
+    if (music.accountGeneration() != accountGen || music.sourceGeneration() != sourceGen + 1 || guard()) {
+        qCritical() << "Account source guard did not invalidate on plugin reload:"
+                    << "accountGen=" << music.accountGeneration() << "sourceGen=" << music.sourceGeneration()
+                    << "guard=" << guard();
+        return false;
+    }
+    return true;
+}
+
 /** 顶层歌单被移除时应退回总览并提示；嵌套子目录不应被误删。 */
 bool checkArchiveRemovedWhileOpen(const QString &root, const QJsonObject &content) {
     Host host(root, true);
@@ -12882,6 +12921,10 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--archive-removed-while-open")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkArchiveRemovedWhileOpen(root, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--plugin-reload-account-requests")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkPluginReloadAccountRequests(root, content) ? 0 : 1;
     }
     if (application.arguments().contains("--album-scroll-rail")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();

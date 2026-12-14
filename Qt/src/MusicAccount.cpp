@@ -87,7 +87,7 @@ void MusicLibrary::restoreIdentityName() {
                 changed();
             }
         },
-        valid(m_accountGeneration, &m_accountGeneration));
+        validAccountSource(m_accountGeneration));
 }
 
 void MusicLibrary::restoreCachedAccount() {
@@ -136,7 +136,7 @@ void MusicLibrary::restoreCachedAccount() {
 /** 查询当前来源声明的功能与会员信息 */
 void MusicLibrary::refreshAccountFeatures() {
     const auto operations = ProviderRegistry::instance().descriptor(provider)["operations"].toObject();
-    const auto alive = valid(m_accountGeneration, &m_accountGeneration);
+    const auto alive = validAccountSource(m_accountGeneration);
     if (operations["capabilities"].toBool()) {
         api.call(
             "capabilities", {},
@@ -234,7 +234,7 @@ void MusicLibrary::restoreAccount(Completion done, bool bypassCache) {
                 done(result.ok());
             }
         },
-        valid(m_accountGeneration, &m_accountGeneration), bypassCache);
+        validAccountSource(m_accountGeneration), bypassCache);
 }
 
 /** 换来源先隔离旧请求并停止播放，再恢复目标来源的独立凭据和显示状态。 */

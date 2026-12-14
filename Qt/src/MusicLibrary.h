@@ -202,6 +202,11 @@ class MusicLibrary : public QObject {
     quint64 accountGeneration() const {
         return m_accountGeneration;
     }
+    quint64 sourceGeneration() const {
+        return m_sourceGeneration;
+    }
+    /// 同时校验账号代数与插件来源代数，防止插件重载前的在途账号请求回写新状态。
+    MusicApi::Valid validAccountSource(quint64 accountToken);
     void switchProvider(QString provider, QString edition = {}, Completion done = {});
     void reloadPluginState();
     void restoreAccount(Completion done = {}, bool bypassCache = false);
