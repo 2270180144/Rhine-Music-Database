@@ -111,6 +111,7 @@ class NativeHud : public QObject {
     void key(QString key, bool command, bool fromGamepad = false);
     void wheel(double x, double y, double delta, std::optional<int> steps = std::nullopt,
                std::optional<double> distance = std::nullopt);
+    void revealLyricsControls();
     void form(QJsonObject fields);
     void openModal(QString kind, bool returning = false);
     void closeModal();
@@ -636,7 +637,6 @@ class NativeHud : public QObject {
     int m_lyricsPlainOffset = 0;
     void finishPage();
     void updateLyricsColors(double time);
-    void revealLyricsControls();
     void suspendLyricsControls();
     void musicAction(const QStringList &parts, const QString &action);
     void playerAction(const QStringList &parts);
