@@ -3658,16 +3658,23 @@ int Engine::selfTest() {
         int portraitDragPlays = 0;
         const auto portraitPlayConn = QObject::connect(&music.player, &MusicPlayer::playbackStarting,
                                                        [&] { ++portraitDragPlays; });
+        const auto moveTo = [&](double x, double y) {
+            probe.pointer("pointermove", x, y);
+            if (probe.m_pointerPending) {
+                probe.m_pointerPending = false;
+                probe.routeArchivePointer("pointermove", {probe.m_pointerX, probe.m_pointerY});
+            }
+        };
         probe.host.preferenceChanged("archive-drag-action", "play");
         probe.pointer("pointerdown", start.x(), start.y());
-        probe.pointer("pointermove", start.x(), start.y() - ArchiveTrackDragPitch);
-        probe.pointer("pointermove", start.x(), start.y() - 2. * ArchiveTrackDragPitch);
+        moveTo(start.x(), start.y() - ArchiveTrackDragPitch);
+        moveTo(start.x(), start.y());
         if (!probe.m_archivePress || music.archiveColumnPosition() != search ||
-            music.archiveTrackIndex() != 2 || portraitDragPlays != 0) {
+            music.archiveTrackIndex() != 0 || portraitDragPlays != 0) {
             qCritical() << "Portrait archive drag did not keep dragging across tracks";
             return false;
         }
-        probe.pointer("pointermove", start.x(), start.y() - ArchiveTrackDragPitch);
+        moveTo(start.x(), start.y() - ArchiveTrackDragPitch);
         probe.pointer("pointerup", start.x(), start.y() - ArchiveTrackDragPitch);
         if (!probe.m_archiveSwipePlayback || !probe.m_archiveSwipeTimer.isActive() ||
             music.archiveTrackIndex() != 1 || portraitDragPlays != 0) {
@@ -4030,16 +4037,23 @@ int Engine::selfTest() {
         int loneTrailDragPlays = 0;
         const auto loneTrailPlayConn = QObject::connect(&music.player, &MusicPlayer::playbackStarting,
                                                         [&] { ++loneTrailDragPlays; });
+        const auto moveTo = [&](double x, double y) {
+            pointer("pointermove", x, y);
+            if (m_pointerPending) {
+                m_pointerPending = false;
+                routeArchivePointer("pointermove", {m_pointerX, m_pointerY});
+            }
+        };
         host.preferenceChanged("archive-wheel-action", "play");
         host.preferenceChanged("archive-drag-action", "play");
         pointer("pointerdown", swipeStart.x(), swipeStart.y());
-        pointer("pointermove", swipeStart.x(), swipeStart.y() - ArchiveTrackDragPitch);
-        pointer("pointermove", swipeStart.x(), swipeStart.y());
+        moveTo(swipeStart.x(), swipeStart.y() - ArchiveTrackDragPitch);
+        moveTo(swipeStart.x(), swipeStart.y());
         if (!m_archivePress || music.archiveTrackIndex() != track || loneTrailDragPlays != 0) {
             qCritical() << "Lone Trail continuous drag was interrupted or played during move";
             held = false;
         }
-        pointer("pointermove", swipeStart.x(), swipeStart.y() - ArchiveTrackDragPitch);
+        moveTo(swipeStart.x(), swipeStart.y() - ArchiveTrackDragPitch);
         if (music.archiveTrackIndex() != track + 1 || loneTrailDragPlays != 0) {
             qCritical() << "Lone Trail vertical drag did not sync preview or triggered playback during move";
             held = false;
