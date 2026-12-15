@@ -8649,6 +8649,63 @@ bool checkSirenSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonO
         qCritical() << "Spotlight did not jump into the local Siren playlist";
         return false;
     }
+
+    // 同时配置 credentials.variants 与多个 login.methods（含自定义 ID 的 type="qr" 方法）时，
+    // loginPanel 不应清空登录方式按钮，且应按 type=="qr" 渲染二维码界面（#214）。
+    {
+        Host loginHost(root, true);
+        const SearchProviderFixture loginProviders(
+            root,
+            {{"id", "rymusic"},
+             {"display", QJsonObject{{"name", "RYMusic"}}},
+             {"capabilities", QJsonObject{}},
+             {"credentials",
+              QJsonObject{{"variants", QJsonArray{QJsonObject{{"id", "intl"}, {"label", "国际版"}},
+                                                  QJsonObject{{"id", "cn"}, {"label", "国内版"}}}}}},
+             {"login",
+              QJsonObject{{"methods", QJsonArray{QJsonObject{{"id", "qr"}, {"label", "扫码登录"}, {"type", "qr"}},
+                                                 QJsonObject{{"id", "yt-device"},
+                                                             {"label", "YouTube 设备授权"},
+                                                             {"type", "qr"}}}}}}});
+        MusicLibrary loginMusic(&loginHost, content);
+        loginMusic.provider = "rymusic";
+        loginMusic.providerVariant = "intl";
+        loginMusic.loginMethod = "yt-device";
+        NativeHud loginHud(&loginHost, &glyphs, &loginMusic, scene);
+        loginHud.reduced = true;
+        loginHud.openModal("login");
+        loginHud.draw(frame, 1920., 20.);
+        const auto hitY = [&](const QString &action) {
+            for (const auto &entry : loginHud.hits) {
+                const auto object = entry.toObject();
+                if (object["action"].toString() == action) {
+                    return object["y"].toDouble();
+                }
+            }
+            return -1.;
+        };
+        const double variantY = hitY("music:variant:intl");
+        const double methodQrY = hitY("music:login-method:qr");
+        const double methodDeviceY = hitY("music:login-method:yt-device");
+        if (variantY < 0. || methodQrY < 0. || methodDeviceY < 0. || methodDeviceY <= variantY) {
+            qCritical() << "Login panel cleared or overlapped login.methods when credentials.variants was configured (#214)"
+                        << variantY << methodQrY << methodDeviceY;
+            return false;
+        }
+        bool hasPhonePrompt = false;
+        for (const auto &entry : loginHud.commands) {
+            const auto op = entry.toArray();
+            if (op.size() >= 2 && op.at(0) == "text" &&
+                op.at(1).toString() == QStringLiteral("手机号码（中国大陆）")) {
+                hasPhonePrompt = true;
+                break;
+            }
+        }
+        if (hasPhonePrompt || !hasAction(loginHud.hits, "music:qr")) {
+            qCritical() << "Custom QR login method (type=qr, id=yt-device) did not render QR panel (#214)";
+            return false;
+        }
+    }
     return true;
 }
 
