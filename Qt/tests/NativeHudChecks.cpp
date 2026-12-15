@@ -8896,9 +8896,15 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
         return value;
     };
     const QJsonArray tracks{makeTrack(1), makeTrack(2), makeTrack(3)};
+    QJsonArray pagedTracks;
+    for (int i = 1; i <= 13; ++i) {
+        pagedTracks.append(makeTrack(i));
+    }
     const auto saved = MusicData::item("playlist", "10", "常驻歌单", "", music.provider);
     const auto discovered = MusicData::item("playlist", "11", "发现歌单", "", music.provider);
     const auto nextDiscovery = MusicData::item("playlist", "12", "另一个发现歌单", "", music.provider);
+    const auto emptyPlaylist = MusicData::item("playlist", "18", "空歌单", "", music.provider);
+    const auto pagedPlaylist = MusicData::item("playlist", "19", "分页歌单", "", music.provider);
     music.lists[0] = tracks;
     music.lists[1] = tracks;
     music.lists[2] = {saved};
@@ -8916,6 +8922,18 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
             if (item["kind"] == "playlist" && id >= 13 && id <= 17) {
                 overviewRequests.append(item["id"].toString());
             }
+            if (item["kind"] == "playlist" && item["id"] == "18") {
+                const QJsonValue value = QJsonArray{item, QJsonArray{}, QJsonArray{}};
+                return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", value}}}};
+            }
+            if (item["kind"] == "playlist" && item["id"] == "19") {
+                QJsonArray ids;
+                for (int i = 1; i <= 16; ++i) {
+                    ids.append(QString::number(i));
+                }
+                const QJsonValue value = QJsonArray{item, pagedTracks, ids};
+                return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", value}}}};
+            }
             QJsonArray ids{"1", "2", "3"};
             if (item["id"] == "12") {
                 ids.append("unavailable");
@@ -8925,7 +8943,14 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
         }
         if (route.endsWith("/songs")) {
             ++pageRequests;
-            return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", QJsonArray{}}}}};
+            QJsonArray values;
+            for (const auto &id : parameters["args"].toArray().at(0).toArray()) {
+                const int index = id.toString().toInt();
+                if (index >= 1 && index <= 16) {
+                    values.append(makeTrack(index));
+                }
+            }
+            return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", values}}}};
         }
         return QJsonObject{{"body", QJsonObject{{"code", 404}, {"message", "fixture"}}}};
     };
@@ -9143,22 +9168,40 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
         qCritical() << "Home did not return to the first archive track";
         return false;
     }
-    const int lastTrack = int(music.libraryItems().size()) - 1;
-    hud.key("End", false);
-    const bool endPreview = music.archiveTrackIndex() == lastTrack && playRequests == started + 6;
+    const auto items = music.libraryItems();
+    if (items.isEmpty()) {
+        qCritical() << "Archive fixture unexpectedly has no tracks";
+        return false;
+    }
+    const int lastTrack = int(items.size()) - 1;
+    const auto firstId = items.at(0).toObject()["id"].toString();
+    const auto lastId = items.at(lastTrack).toObject()["id"].toString();
+    const auto atTrack = [&](int index, const QString &id) {
+        return music.archiveTrackIndex() == index && music.current["id"] == id;
+    };
     hud.key("Home", false);
-    const bool homeAgain = music.archiveTrackIndex() == 0 && playRequests == started + 6;
+    const bool homeAtFirst = atTrack(0, firstId) && playRequests == started + 6;
+    hud.key("End", false);
+    const bool endPreview = atTrack(lastTrack, lastId) && playRequests == started + 6;
+    hud.key("End", false);
+    const bool endAtLast = atTrack(lastTrack, lastId) && playRequests == started + 6;
+    hud.key("Home", false);
+    const bool homeAgain = atTrack(0, firstId) && playRequests == started + 6;
     hud.skipDetailOnSwitch = true;
     hud.key("End", false);
-    const bool endPlaysLast = music.archiveTrackIndex() == lastTrack && playRequests == started + 7;
+    const bool endPlaysLast = atTrack(lastTrack, lastId) && playRequests == started + 7;
+    hud.key("End", false);
+    const bool endReplaysLast = atTrack(lastTrack, lastId) && playRequests == started + 8;
+    hud.key("Home", false);
+    const bool homePlaysFirstAgain = atTrack(0, firstId) && playRequests == started + 9;
     hud.skipDetailOnSwitch = false;
-    if (!endPreview || !homeAgain || !endPlaysLast) {
-        qCritical() << "End did not move to the last archive track";
+    if (!homeAtFirst || !endPreview || !endAtLast || !homeAgain || !endPlaysLast || !endReplaysLast ||
+        !homePlaysFirstAgain) {
+        qCritical() << "Home / End did not reach or stay at the archive boundaries";
         return false;
     }
     hud.key("Home", false);
-    if (music.archiveTrackIndex() != 0 ||
-        music.current["id"] != music.libraryItems().at(0).toObject()["id"].toString()) {
+    if (!atTrack(0, firstId) || playRequests != started + 9) {
         qCritical() << "Home did not restore the first archive track after End";
         return false;
     }
@@ -9396,6 +9439,79 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
     }
     music.returnToDirectory();
     if (!music.archiveBack() || music.archiveColumnPosition() != originColumn || music.current["id"] != "3") {
+        return false;
+    }
+    const int beforeEmpty = playRequests;
+    if (!music.openArchiveCollection(emptyPlaylist, false, true) ||
+        !waitFor([&] {
+            return !music.directoryLoading && music.directory && music.directory->item["id"] == "18" &&
+                   music.libraryItems().isEmpty() && music.current.isEmpty();
+        }) ||
+        !music.archiveViewing() || music.archiveTrackIndex() != 0 ||
+        music.archiveJumpTarget(false) != 0 || music.archiveJumpTarget(true) != 0) {
+        qCritical() << "Empty archive playlist did not load at a stable first position";
+        return false;
+    }
+    hud.draw(archive, 1920, 60.);
+    hud.key("Home", false);
+    hud.key("End", false);
+    if (music.archiveTrackIndex() != 0 || playRequests != beforeEmpty || !music.current.isEmpty()) {
+        qCritical() << "Home / End moved or played in an empty archive playlist";
+        return false;
+    }
+    hud.skipDetailOnSwitch = true;
+    hud.key("Home", false);
+    hud.key("End", false);
+    hud.skipDetailOnSwitch = false;
+    if (music.archiveTrackIndex() != 0 || playRequests != beforeEmpty || !music.current.isEmpty()) {
+        qCritical() << "Home / End started playback in an empty archive playlist";
+        return false;
+    }
+    const int pagesBeforePaged = pageRequests;
+    const int beforePaged = playRequests;
+    const bool pagedOpened = music.openArchiveCollection(pagedPlaylist, false, true);
+    const bool pagedLoaded = waitFor([&] {
+            return !music.directoryLoading && music.directory && music.directory->item["id"] == "19" &&
+                   music.libraryItems().size() == 13 && music.archiveTrackHasMore() &&
+                   music.archiveTrackIndex() == 0;
+        });
+    if (!pagedOpened || !pagedLoaded || music.archiveJumpTarget(false) != 0 ||
+        music.archiveJumpTarget(true) != 15) {
+        qCritical() << "Paged archive playlist did not start on its first loaded track"
+                    << "opened" << pagedOpened << "loaded" << pagedLoaded
+                    << "items" << music.libraryItems().size() << "more" << music.archiveTrackHasMore()
+                    << "index" << music.archiveTrackIndex() << "target" << music.archiveJumpTarget(true)
+                    << "loading" << music.directoryLoading
+                    << "dir" << (music.directory ? music.directory->item["id"].toString() : QString{});
+        return false;
+    }
+    hud.draw(archive, 1920, 60.1);
+    hud.key("End", false);
+    if (!waitFor([&] {
+            return music.libraryItems().size() == 16 && !music.archiveTrackHasMore() &&
+                   music.archiveTrackIndex() == 15 && music.current["id"] == "16" &&
+                   !music.directoryLoading;
+        }) ||
+        pageRequests != pagesBeforePaged + 1 || playRequests != beforePaged) {
+        qCritical() << "End did not page to the declared last archive track";
+        return false;
+    }
+    hud.key("End", false);
+    const bool endAtPagedLast = music.archiveTrackIndex() == 15 && music.current["id"] == "16" &&
+                                playRequests == beforePaged && pageRequests == pagesBeforePaged + 1;
+    hud.skipDetailOnSwitch = true;
+    hud.key("End", false);
+    const bool endPlaysPagedLast = music.archiveTrackIndex() == 15 && music.current["id"] == "16" &&
+                                   playRequests == beforePaged + 1;
+    hud.key("Home", false);
+    const bool homePlaysPagedFirst = music.archiveTrackIndex() == 0 && music.current["id"] == "1" &&
+                                     playRequests == beforePaged + 2;
+    hud.skipDetailOnSwitch = false;
+    hud.key("Home", false);
+    const bool homePreviewPagedFirst = music.archiveTrackIndex() == 0 && music.current["id"] == "1" &&
+                                       playRequests == beforePaged + 2;
+    if (!endAtPagedLast || !endPlaysPagedLast || !homePlaysPagedFirst || !homePreviewPagedFirst) {
+        qCritical() << "Home / End did not handle the paged archive boundaries";
         return false;
     }
     return true;
