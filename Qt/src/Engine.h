@@ -362,6 +362,7 @@ class Engine : public QObject {
         bool moving = false;
         bool horizontal = false;
         bool enteredInOverview = false;
+        int originTrack = track;
     };
     struct ArchiveOverview {
         struct Column {
@@ -420,6 +421,7 @@ class Engine : public QObject {
     QString m_archivePlayingKey;
     qint64 m_archiveWheelEnd = -1;
     int m_archiveWheelTrack = -1;
+    int m_archiveWheelOriginTrack = -1;
     int m_archiveWheelColumn = -1;
     double m_archiveWheelDistance = 0;
     bool compactLayout() const;

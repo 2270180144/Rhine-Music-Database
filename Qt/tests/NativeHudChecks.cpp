@@ -5905,6 +5905,25 @@ bool checkArchiveTrackListUnification(Host &host, Glyphs &glyphs, const QJsonObj
     QObject::connect(&music.player, &MusicPlayer::playbackStarting, &hud, [&] { ++playbackStarts; });
     const QJsonObject archive{{"mode", "archive"}, {"detail", 1}, {"viewer", false}};
 
+    // 构造后未手动发射偏好变更前，默认动作应已按当前平台默认预设绑定。
+    hud.clickArchiveDisc(1);
+    if (RHINE_MOBILE) {
+        if (music.archiveTrackIndex() != 1 || playbackStarts != 0) {
+            qCritical() << "Mobile NativeHud did not bind browse-first disc click default";
+            return false;
+        }
+        hud.doubleClickArchiveDisc(1);
+        if (playbackStarts != 1) {
+            qCritical() << "Mobile NativeHud did not bind browse-first disc double-click default";
+            return false;
+        }
+    } else if (music.archiveTrackIndex() != 1 || playbackStarts != 1) {
+        qCritical() << "Desktop NativeHud did not bind playback-first disc click default";
+        return false;
+    }
+    music.selectArchiveTrack(0, MusicLibrary::TrackAction::Preview, false);
+    playbackStarts = 0;
+
     // 横屏开启孤星模式后应记录列表遮挡边界，关闭后清空。
     hud.draw(archive, 1920., 10.);
     if (hud.archiveTrackListActive() || hud.archiveTrackListBounds.has_value()) {
@@ -5964,12 +5983,25 @@ bool checkArchiveTrackListUnification(Host &host, Glyphs &glyphs, const QJsonObj
         return false;
     }
 
-    // 竖屏下滚轮与键盘同样不循环，且单击 3D 唱片不受桌面双击设置串扰。
+    // 竖屏下滚轮与键盘同样不循环，滚轮遵循设置项。
     hud.scrollArchiveTracks(1);
-    if (music.archiveTrackIndex() != tracks.size() - 1) {
-        qCritical() << "Portrait scroll wrapped around at bottom";
+    if (music.archiveTrackIndex() != tracks.size() - 1 || playbackStarts != 0) {
+        qCritical() << "Portrait scroll wrapped around at bottom or played in preview mode";
         return false;
     }
+    host.preferenceChanged("archive-wheel-action", "play");
+    hud.scrollArchiveTracks(-1);
+    if (music.archiveTrackIndex() != tracks.size() - 2 || playbackStarts != 1) {
+        qCritical() << "Portrait wheel scroll ignored archive-wheel-action=play";
+        return false;
+    }
+    host.preferenceChanged("archive-wheel-action", "preview");
+    hud.scrollArchiveTracks(1);
+    if (music.archiveTrackIndex() != tracks.size() - 1 || playbackStarts != 1) {
+        qCritical() << "Portrait scroll ignored archive-wheel-action=preview";
+        return false;
+    }
+    playbackStarts = 0;
     hud.key("ArrowRight", false);
     if (music.archiveTrackIndex() != tracks.size() - 1) {
         qCritical() << "Portrait keyboard ArrowRight wrapped around at bottom";
@@ -11062,7 +11094,28 @@ static bool checkPlaybackPresets(Host &host, Glyphs &glyphs, const QJsonObject &
     // 复用测试进程的临时配置目录，验证真实偏好读写，无需启动播放服务。
     const QScopedValueRollback offline(host.offline, false);
     const auto hasPreset = [&](const QString &label) { return displayLabel(*preset, context) == label; };
-    const auto defaultPresetId = RHINE_MOBILE ? QStringLiteral("browse-first") : QStringLiteral("playback-first");
+    for (const bool mobile : {false, true}) {
+        const auto presetId = SettingsSchema::defaultPlaybackPreset(mobile);
+        if (presetId != (mobile ? QStringLiteral("browse-first") : QStringLiteral("playback-first"))) {
+            return false;
+        }
+        const auto presetValues = SettingsSchema::playbackPresetValues(presetId, {});
+        if (presetValues.size() != 8) {
+            return false;
+        }
+        for (const auto &[id, expected] : presetValues) {
+            if (SettingsSchema::defaultPlaybackPresetValue(id, mobile) != expected) {
+                return false;
+            }
+        }
+        if (SettingsSchema::defaultPlaybackPresetValue("archive-disc-double-click-action", mobile) !=
+                (mobile ? QStringLiteral("play") : QStringLiteral("details")) ||
+            SettingsSchema::defaultPlaybackPresetValue("archive-disc-action", mobile) !=
+                (mobile ? QStringLiteral("preview") : QStringLiteral("play"))) {
+            return false;
+        }
+    }
+    const auto defaultPresetId = SettingsSchema::defaultPlaybackPreset(RHINE_MOBILE != 0);
     const auto defaultPresetLabel =
         RHINE_MOBILE ? QStringLiteral("浏览优先") : QStringLiteral("播放优先");
     if (resolvedDefault(*preset, context) != defaultPresetId || !hasPreset(defaultPresetLabel)) {
@@ -11508,7 +11561,28 @@ static bool checkLibraryCovers(const QString &root, Glyphs &glyphs, const QJsonO
 static bool checkDesktopHudRouting(Host &host, Glyphs &glyphs, const QString &root,
                                    const QJsonObject &content) {
     const bool desktopHud = PlatformFeatures::desktopHudAvailable();
-    const auto defaultPresetId = RHINE_MOBILE ? QStringLiteral("browse-first") : QStringLiteral("playback-first");
+    for (const bool mobile : {false, true}) {
+        const auto presetId = SettingsSchema::defaultPlaybackPreset(mobile);
+        if (presetId != (mobile ? QStringLiteral("browse-first") : QStringLiteral("playback-first"))) {
+            return false;
+        }
+        const auto presetValues = SettingsSchema::playbackPresetValues(presetId, {});
+        if (presetValues.size() != 8) {
+            return false;
+        }
+        for (const auto &[id, expected] : presetValues) {
+            if (SettingsSchema::defaultPlaybackPresetValue(id, mobile) != expected) {
+                return false;
+            }
+        }
+        if (SettingsSchema::defaultPlaybackPresetValue("archive-disc-double-click-action", mobile) !=
+                (mobile ? QStringLiteral("play") : QStringLiteral("details")) ||
+            SettingsSchema::defaultPlaybackPresetValue("archive-disc-action", mobile) !=
+                (mobile ? QStringLiteral("preview") : QStringLiteral("play"))) {
+            return false;
+        }
+    }
+    const auto defaultPresetId = SettingsSchema::defaultPlaybackPreset(RHINE_MOBILE != 0);
     const auto *presetSetting = SettingsSchema::find("playback-preset");
     if (!presetSetting || SettingsSchema::resolvedDefault(*presetSetting, {}) != defaultPresetId) {
         return false;

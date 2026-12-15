@@ -54,12 +54,7 @@ constexpr bool DefaultBrowseFirst = RHINE_MOBILE != 0;
 constexpr const char *DefaultPlaybackPreset = DefaultBrowseFirst ? BrowseFirst : PlaybackFirst;
 
 QString defaultPresetSettingValue(QLatin1String settingId) {
-    for (const auto &entry : PlaybackPresetEntries) {
-        if (QLatin1String(entry.id) == settingId) {
-            return QString::fromLatin1(DefaultBrowseFirst ? entry.browseValue : entry.playbackValue);
-        }
-    }
-    return {};
+    return defaultPlaybackPresetValue(settingId, DefaultBrowseFirst);
 }
 
 QString currentPlaybackPreset(const SettingsContext &context) {
@@ -1465,6 +1460,19 @@ QVector<SettingChoice> choices(const SettingDescriptor &descriptor, const Settin
 
 QString resolvedDefault(const SettingDescriptor &descriptor, const SettingsContext &context) {
     return defaultFor(descriptor, context, {});
+}
+
+QString defaultPlaybackPreset(bool mobile) {
+    return QString::fromLatin1(mobile ? BrowseFirst : PlaybackFirst);
+}
+
+QString defaultPlaybackPresetValue(const QString &settingId, bool mobile) {
+    for (const auto &entry : PlaybackPresetEntries) {
+        if (settingId == QLatin1String(entry.id)) {
+            return QString::fromLatin1(mobile ? entry.browseValue : entry.playbackValue);
+        }
+    }
+    return {};
 }
 
 QVector<QPair<QString, QString>> playbackPresetValues(const QString &preset, const SettingsContext &) {
