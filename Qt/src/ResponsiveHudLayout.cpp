@@ -434,7 +434,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         } else if (modal == "saved") {
             activeTab = QStringLiteral("saved");
         } else if (modal == "settings" || modal == "tuning") {
-            activeTab = modal;
+            activeTab = QStringLiteral("settings");
         }
         player(c, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs);
     }
@@ -520,9 +520,6 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
 
     QStringList routesNav, titles;
     for (const auto &tab : hudGlassTabs) {
-        if (QLatin1String(tab.route) == "tuning" && !PlaybackCapabilities::tuningAvailable()) {
-            continue;
-        }
         routesNav.append(QString::fromLatin1(tab.route));
         titles.append(QString::fromUtf8(tab.title));
     }
@@ -591,10 +588,7 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         constexpr double innerLeft = marginX + 4.;
         const double slotWidth = (barWidth - 8.) / routesNav.size();
 
-        QStringList iconsNav{"database", "compass", "search", "settings"};
-        if (routesNav.contains("tuning")) {
-            iconsNav.insert(3, "equalizer");
-        }
+        const QStringList iconsNav{"database", "compass", "search", "settings"};
         const int activeIndex = routesNav.indexOf(active);
         if (activeIndex >= 0) {
             const double pillX = tabIndicator("navigation", innerLeft + activeIndex * slotWidth);
@@ -676,10 +670,7 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         const double navHeight = std::max(0., m_height - BottomGestureInset - nav);
         c.fill({0, nav, 393, .7}, c.line);
 
-        QStringList captions{"ARCHIVE", "DISCOVER", "SEARCH", "SETTINGS"};
-        if (routesNav.contains("tuning")) {
-            captions.insert(3, "TUNING");
-        }
+        const QStringList captions{"ARCHIVE", "DISCOVER", "SEARCH", "SETTINGS"};
         const int activeIndex = routesNav.indexOf(active);
         if (activeIndex >= 0) {
             c.fill({tabIndicator("navigation", activeIndex * cellWidth + 12), nav, cellWidth - 24, 2},

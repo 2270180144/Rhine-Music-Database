@@ -836,6 +836,10 @@ bool NativeHud::categorizedSettingsKey(const QString &value, bool command) {
         action("settings:index");
         return true;
     }
+    if (modal == "tuning" && value == "Escape" && compactSettingsOpen()) {
+        action("settings");
+        return true;
+    }
     return false;
 }
 

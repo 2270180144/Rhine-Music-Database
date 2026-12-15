@@ -3083,7 +3083,7 @@ bool checkPortraitLiquidGlass(Host &host, Glyphs &glyphs, const QJsonObject &con
         nativeTabs["modal"] = route;
         layout.arrange(commands, hits, nativeTabs, route, glyphs, &surfaces);
         if (surfaces.size() != 1 || !surfaces.front().tabBar ||
-            surfaces.front().tabBar->selectedIndex != (route == "tuning" ? 3 : 4)) {
+            surfaces.front().tabBar->selectedIndex != 3 || hasAction(hits, "tuning")) {
             return false;
         }
     }
@@ -10235,11 +10235,47 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
                 hasAction(hud.hits, "settings:toggle:audio-exclusive")) {
                 return false;
             }
+            const auto path = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+            const auto capture = [&](QString tab) {
+                if (path.isEmpty()) {
+                    return;
+                }
+                QDir().mkpath(path);
+                QImage image(qRound(width * 2), 2160, QImage::Format_ARGB32_Premultiplied);
+                image.fill(QColor("#131c29"));
+                QPainter painter(&image);
+                painter.scale(2, 2);
+                glyphs.commands(painter, hud.commands, [&host](QString key) { return host.image(key); });
+                painter.end();
+                image.save(path + (portrait ? "/portrait-" : "/desktop-") + theme + "-" + tab + ".png");
+            };
+            if (portrait) {
+                capture("settings-index");
+            }
 #if RHINE_DSP
-            if (entry.isEmpty() || preferences.isEmpty() ||
-                entry["x"].toDouble() >= preferences["x"].toDouble()) {
-                qCritical() << "Missing tuning HUD entry" << portrait << theme << entry << preferences;
-                return false;
+            if (portrait) {
+                // 竖屏主界面与顶部栏不再放置独立调音入口，改为设置首页「播放与音频」下方等大卡片。
+                if (!entry.isEmpty()) {
+                    qCritical() << "Unexpected portrait main-HUD tuning entry" << theme << entry;
+                    return false;
+                }
+                const auto playbackCard = getHit(hud.hits, "settings:category:playback");
+                const auto tuningCard = getHit(hud.hits, "tuning");
+                if (playbackCard.isEmpty() || tuningCard.isEmpty() ||
+                    std::abs(tuningCard["width"].toDouble() - playbackCard["width"].toDouble()) > .01 ||
+                    std::abs(tuningCard["height"].toDouble() - playbackCard["height"].toDouble()) > .01 ||
+                    std::abs(tuningCard["x"].toDouble() - playbackCard["x"].toDouble()) > .01 ||
+                    tuningCard["y"].toDouble() <= playbackCard["y"].toDouble()) {
+                    qCritical() << "Portrait settings tuning card mismatch" << theme << playbackCard
+                                << tuningCard;
+                    return false;
+                }
+            } else {
+                if (entry.isEmpty() || preferences.isEmpty() ||
+                    entry["x"].toDouble() >= preferences["x"].toDouble()) {
+                    qCritical() << "Missing tuning HUD entry" << portrait << theme << entry << preferences;
+                    return false;
+                }
             }
             // main 已把设置隔离到临时目录，离线 Host 默认忽略偏好读写。
             QScopedValueRollback<bool> online(host.offline, false);
@@ -10263,23 +10299,13 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
                     settings.setValue(it.key(), it.value());
                 }
             });
-            const auto path = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
-            const auto capture = [&](QString tab) {
-                if (path.isEmpty()) {
-                    return;
-                }
-                QDir().mkpath(path);
-                QImage image(qRound(width * 2), 2160, QImage::Format_ARGB32_Premultiplied);
-                image.fill(QColor("#131c29"));
-                QPainter painter(&image);
-                painter.scale(2, 2);
-                glyphs.commands(painter, hud.commands, [&host](QString key) { return host.image(key); });
-                painter.end();
-                image.save(path + (portrait ? "/portrait-" : "/desktop-") + theme + "-" + tab + ".png");
-            };
             hud.action("tuning");
             draw();
             capture("choose");
+            if (portrait && !hasAction(hud.hits, "settings")) {
+                qCritical() << "Portrait tuning back button did not return to settings" << theme;
+                return false;
+            }
             if (hud.modal != "tuning" || !hasAction(hud.hits, "tuning:basic") ||
                 !hasAction(hud.hits, "tuning:advanced") || hasAction(hud.hits, "settings:tuning:eq") ||
                 hud.state()["settingsSearchRect"].isObject()) {
@@ -10592,7 +10618,7 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
                 }
             }
 #else
-            if (!entry.isEmpty()) {
+            if (!entry.isEmpty() || hasAction(hud.hits, "tuning")) {
                 return false;
             }
 #endif
