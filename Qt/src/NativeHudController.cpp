@@ -2534,6 +2534,12 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
         m_music->archiveMoveTrack(value == "PageUp" ? -8 : 8, skipDetailOnSwitch);
         return;
     }
+    // Home / End 跳到当前歌单首尾；播放与否与翻页键一致，跟随“切歌不打开详情”。
+    if (frame["mode"] == "archive" && m_music->archiveViewing() && (value == "Home" || value == "End")) {
+        m_music->archiveSelectTrack(value == "Home" ? 0 : std::max(0, m_music->libraryTotal() - 1),
+                                    skipDetailOnSwitch);
+        return;
+    }
     if (value == "Enter" && enterPlaysSelection()) {
         action("music:play");
         return;

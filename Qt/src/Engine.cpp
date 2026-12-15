@@ -1577,6 +1577,13 @@ bool Engine::keyEventImpl(int keyCode, int modifiers, QString text, bool autoRep
         }
         text = keyCode == Qt::Key_PageUp ? "PageUp" : "PageDown";
         break;
+    case Qt::Key_Home:
+    case Qt::Key_End:
+        if (!archiveInputAvailable()) {
+            return false;
+        }
+        text = keyCode == Qt::Key_Home ? "Home" : "End";
+        break;
     case Qt::Key_Return:
     case Qt::Key_Enter:
         text = "Enter";
@@ -1731,6 +1738,10 @@ void Engine::handleNavigationKey(const QString &value, bool command, bool fromGa
         int step = trackStep;
         if (value == "PageUp" || value == "PageDown") {
             step = value == "PageUp" ? -8 : 8;
+        } else if (value == "Home") {
+            step = -music.archiveTrackIndex();
+        } else if (value == "End") {
+            step = std::max(0, music.libraryTotal() - 1) - music.archiveTrackIndex();
         }
         if (step != 0) {
             const auto count = music.libraryItems().size();
