@@ -27,6 +27,7 @@
 #include "MusicDiscover.h"
 #include "PlayerBar.h"
 #include "PlayerIcons.h"
+#include "ToolbarIcons.h"
 #include "SettingsCard.h"
 #include "SettingsSchema.h"
 #include "DiscoverArtwork.h"
@@ -10871,8 +10872,22 @@ static bool checkSettingsCategoryHighlight(Host &host, Glyphs &glyphs, const QJs
     hud.action("setting:theme:" + initial);
     width = 1160.;
     draw();
-    return select("settings:index") && highlighted("interface") && select("settings:category:interface") &&
-           hasAction(hud.hits, "expand:theme");
+    if (!select("settings:index") || !highlighted("interface") || !select("settings:category:interface") ||
+        !hasAction(hud.hits, "expand:theme")) {
+        return false;
+    }
+    width = 500.;
+    if (!select("settings:index")) {
+        return false;
+    }
+    const auto hasFillPath = [&](const QString &svgPath) {
+        return std::any_of(hud.commands.cbegin(), hud.commands.cend(), [&](const QJsonValue &entry) {
+            const auto op = entry.toArray();
+            return op.at(0) == "fill-path" && op.at(1).toString() == svgPath;
+        });
+    };
+    return hasFillPath(ToolbarIcons::switchTwo) && hasFillPath(ToolbarIcons::musicNoteList) &&
+           hasFillPath(ToolbarIcons::diagnosticsClipboard) && hasFillPath(ToolbarIcons::externalDrive);
 }
 
 static bool checkSettingsDropdown(Host &host, Glyphs &glyphs, const QJsonObject &content) {

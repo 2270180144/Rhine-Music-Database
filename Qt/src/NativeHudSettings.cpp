@@ -65,12 +65,12 @@ struct SettingsCategory {
 };
 
 const SettingsCategory SettingsCategories[]{
-    {"playback", QStringLiteral("播放与音频"), "volume"},
-    {"lyrics", QStringLiteral("歌词"), "lyrics-lines"},
-    {"interface", QStringLiteral("外观与操作"), "settings"},
-    {"sources", QStringLiteral("音乐来源"), "queue-note"},
-    {"graphics", QStringLiteral("渲染与诊断"), "compass"},
-    {"storage", RHINE_UPDATER ? QStringLiteral("存储与更新") : QStringLiteral("存储"), "database"},
+    {"playback", QStringLiteral("播放与音频"), "waveform"},
+    {"lyrics", QStringLiteral("歌词"), "waveform"},
+    {"interface", QStringLiteral("外观与操作"), "switch-2"},
+    {"sources", QStringLiteral("音乐来源"), "music-note-list"},
+    {"graphics", QStringLiteral("渲染与诊断"), "diagnostics-clipboard"},
+    {"storage", RHINE_UPDATER ? QStringLiteral("存储与更新") : QStringLiteral("存储"), "external-drive"},
 };
 
 const SettingsCategory *findCategory(const QString &id) {
