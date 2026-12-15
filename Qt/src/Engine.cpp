@@ -1739,7 +1739,8 @@ void Engine::handleNavigationKey(const QString &value, bool command, bool fromGa
         if (value == "PageUp" || value == "PageDown") {
             step = value == "PageUp" ? -8 : 8;
         } else if (value == "Home" || value == "End") {
-            // 目标可能落在已加载页之后，实际选曲与补页由 HUD 的 archiveSelectTrack 完成。
+            // 这里只计算 3D 资料库的滚动步长；实际选曲、补页与播放/预览语义由 HUD 的
+            // archiveSelectTrack 统一处理，目标同样取自 archiveJumpTarget。
             const int target = music.archiveJumpTarget(value == "End");
             step = target - std::max(0, music.archiveTrackIndex());
         }

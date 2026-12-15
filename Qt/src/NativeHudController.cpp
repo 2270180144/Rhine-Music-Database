@@ -2534,7 +2534,8 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
         m_music->archiveMoveTrack(value == "PageUp" ? -8 : 8, skipDetailOnSwitch);
         return;
     }
-    // Home / End 跳到当前歌单首尾；播放与否与翻页键一致，跟随“切歌不打开详情”。
+    // Home / End 选曲与播放的唯一入口（Engine 只计算 3D 滚动步长，不移动曲目）；
+    // 目标取自 archiveJumpTarget，预览/播放与翻页键一致，跟随“切歌不打开详情”。
     if (frame["mode"] == "archive" && m_music->archiveViewing() && (value == "Home" || value == "End")) {
         m_music->archiveSelectTrack(m_music->archiveJumpTarget(value == "End"), skipDetailOnSwitch);
         return;
