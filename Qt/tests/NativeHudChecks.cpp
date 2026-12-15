@@ -9129,6 +9129,39 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
         return false;
     }
     hud.skipDetailOnSwitch = false;
+    hud.key("PageDown", false);
+    const bool homePreviewMoved = music.archiveTrackIndex() == 2;
+    hud.key("Home", false);
+    const bool homePreview =
+        homePreviewMoved && music.archiveTrackIndex() == 0 && playRequests == started + 4;
+    hud.skipDetailOnSwitch = true;
+    hud.key("PageDown", false);
+    hud.key("Home", false);
+    const bool homePlaysFirst = music.archiveTrackIndex() == 0 && playRequests == started + 6;
+    hud.skipDetailOnSwitch = false;
+    if (!homePreview || !homePlaysFirst) {
+        qCritical() << "Home did not return to the first archive track";
+        return false;
+    }
+    const int lastTrack = int(music.libraryItems().size()) - 1;
+    hud.key("End", false);
+    const bool endPreview = music.archiveTrackIndex() == lastTrack && playRequests == started + 6;
+    hud.key("Home", false);
+    const bool homeAgain = music.archiveTrackIndex() == 0 && playRequests == started + 6;
+    hud.skipDetailOnSwitch = true;
+    hud.key("End", false);
+    const bool endPlaysLast = music.archiveTrackIndex() == lastTrack && playRequests == started + 7;
+    hud.skipDetailOnSwitch = false;
+    if (!endPreview || !homeAgain || !endPlaysLast) {
+        qCritical() << "End did not move to the last archive track";
+        return false;
+    }
+    hud.key("Home", false);
+    if (music.archiveTrackIndex() != 0 ||
+        music.current["id"] != music.libraryItems().at(0).toObject()["id"].toString()) {
+        qCritical() << "Home did not restore the first archive track after End";
+        return false;
+    }
     auto zoom = archive;
     zoom["archiveOverview"] = .4;
     hud.draw(zoom, 1920, 55.1);
