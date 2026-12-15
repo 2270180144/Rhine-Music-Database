@@ -1464,6 +1464,9 @@ void MusicLibrary::selectResult(int index, int lane, bool open) {
     if (open && openArchiveCollection(lists[lane].at(index).toObject())) {
         return;
     }
+    if (openArchiveSourceTrack(lane, lists[lane].at(index).toObject(), open)) {
+        return;
+    }
     if (directory) {
         leaveDirectory(false);
     }

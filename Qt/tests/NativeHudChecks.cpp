@@ -11515,6 +11515,46 @@ static bool checkArchivePlaybackSourceAfterRestore(const QString &root, const QJ
         qCritical() << "Favorites did not restore by native or generated identity";
         return false;
     }
+
+    const auto likedTrackFromLibrary = [&]() {
+        Host host(root, true);
+        MusicLibrary music(&host, content);
+        const QString provider = music.provider = music.api.provider = "qq";
+        music.uid = "liked-switch-fixture";
+        music.hasMore.fill(false);
+        const auto playlist = MusicData::item("playlist", "other-playlist", "其他歌单", {}, provider);
+        QJsonArray liked;
+        for (int id = 1; id <= 5; ++id) {
+            liked.append(track(id, provider));
+        }
+        music.lists[1] = liked;
+        music.lists[2] = {playlist};
+        music.refreshArchive();
+        if (!music.openArchiveCollection(playlist, false)) {
+            qCritical() << "Failed to open other playlist before switching to liked songs";
+            return false;
+        }
+        music.selectResult(3, 1, true);
+        if (!music.archiveViewing() || music.archiveSourceLane() != 1 || music.current["id"] != "4" ||
+            music.archiveTrackIndex() != 3 || music.frame["mode"] != "detail") {
+            qCritical() << "Selecting a liked song from another playlist did not keep archive selection"
+                        << music.archiveViewing() << music.archiveSourceLane() << music.current["id"]
+                        << music.archiveTrackIndex() << music.frame["mode"];
+            return false;
+        }
+        music.selectResult(4, 1, false);
+        if (!music.archiveViewing() || music.archiveSourceLane() != 1 || music.current["id"] != "5" ||
+            music.archiveTrackIndex() != 4 || music.frame["mode"] != "archive") {
+            qCritical() << "Previewing a liked song from library did not stay in archive mode"
+                        << music.archiveViewing() << music.archiveSourceLane() << music.current["id"]
+                        << music.archiveTrackIndex() << music.frame["mode"];
+            return false;
+        }
+        return true;
+    };
+    if (!likedTrackFromLibrary()) {
+        return false;
+    }
     return true;
 }
 

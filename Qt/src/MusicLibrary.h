@@ -102,6 +102,7 @@ class MusicLibrary : public QObject {
     bool archiveBack();
     bool restoreArchiveView();
     bool openArchiveCollection(QJsonObject item, bool play = false, bool fromDiscovery = false);
+    bool openArchiveSourceTrack(int lane, const QJsonObject &item, bool open);
     bool openSearchCollection(QJsonObject item);
     bool openArchiveSnapshot(QString title, QJsonArray songs, QJsonObject selected, bool play,
                              bool fromDiscovery = false);
