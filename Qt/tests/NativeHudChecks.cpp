@@ -5975,10 +5975,16 @@ bool checkArchiveTrackListUnification(Host &host, Glyphs &glyphs, const QJsonObj
         qCritical() << "Portrait keyboard ArrowRight wrapped around at bottom";
         return false;
     }
+    host.preferenceChanged("archive-disc-action", "preview");
     host.preferenceChanged("archive-disc-double-click-action", "play");
     hud.clickArchiveDisc(0);
+    if (music.archiveTrackIndex() != 0 || playbackStarts != 0) {
+        qCritical() << "Portrait disc click ignored browse-first preview preference";
+        return false;
+    }
+    hud.doubleClickArchiveDisc(0);
     if (music.archiveTrackIndex() != 0 || playbackStarts != 1) {
-        qCritical() << "Portrait disc click was downgraded by desktop double-click preference";
+        qCritical() << "Portrait disc double-click did not play";
         return false;
     }
     return true;

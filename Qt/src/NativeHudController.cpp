@@ -133,60 +133,58 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
         PlatformFeatures::textScaleAvailable()
             ? SettingsSchema::read(*textScaleSetting, settingsContext()).canonical.toInt() / 100.
             : 1.;
-    if (PlatformFeatures::desktopHudAvailable()) {
-        const auto bindTrackAction = [this, host](const QString &key, MusicLibrary::TrackAction &target) {
-            const auto *setting = SettingsSchema::find(key);
-            const auto apply = [this, setting, &target](const QString &value) {
-                const auto mode = SettingsSchema::normalize(*setting, settingsContext(), value);
-                target = mode == "details" ? MusicLibrary::TrackAction::Details
-                       : mode == "play"    ? MusicLibrary::TrackAction::Play
-                                           : MusicLibrary::TrackAction::Preview;
-            };
-            apply(host->preference(key));
-            connect(host, &Host::preferenceChanged, this, [key, apply](const QString &changed, const QString &value) {
-                if (changed == key) {
-                    apply(value);
-                }
-            });
+    const auto bindTrackAction = [this, host](const QString &key, MusicLibrary::TrackAction &target) {
+        const auto *setting = SettingsSchema::find(key);
+        const auto apply = [this, setting, &target](const QString &value) {
+            const auto mode = SettingsSchema::normalize(*setting, settingsContext(), value);
+            target = mode == "details" ? MusicLibrary::TrackAction::Details
+                   : mode == "play"    ? MusicLibrary::TrackAction::Play
+                                       : MusicLibrary::TrackAction::Preview;
         };
-        bindTrackAction("archive-disc-action", m_discClickAction);
-        const auto *doubleClickSetting = SettingsSchema::find("archive-disc-double-click-action");
-        const auto applyDoubleClick = [this, doubleClickSetting](const QString &value) {
-            const auto mode = SettingsSchema::normalize(*doubleClickSetting, settingsContext(), value);
-            if (mode == "details") {
-                m_discDoubleClickAction = MusicLibrary::TrackAction::Details;
-            } else if (mode == "play") {
-                m_discDoubleClickAction = MusicLibrary::TrackAction::Play;
-            } else {
-                m_discDoubleClickAction.reset();
-            }
-        };
-        applyDoubleClick(host->preference("archive-disc-double-click-action"));
-        connect(host, &Host::preferenceChanged, this, [applyDoubleClick](const QString &changed, const QString &value) {
-            if (changed == "archive-disc-double-click-action") {
-                applyDoubleClick(value);
+        apply(host->preference(key));
+        connect(host, &Host::preferenceChanged, this, [key, apply](const QString &changed, const QString &value) {
+            if (changed == key) {
+                apply(value);
             }
         });
-        bindTrackAction("archive-enter-action", m_enterAction);
-        bindTrackAction("archive-track-key-action", m_trackKeyAction);
-        bindTrackAction("archive-wheel-action", m_wheelAction);
-        bindTrackAction("archive-drag-action", m_dragAction);
-        m_columnKeyPlays = host->preference("archive-column-key-action") == "play";
-        m_verticalCollections =
-            ArchiveKeyboard::verticalCollections(host->preference(ArchiveKeyboard::PreferenceKey));
-        m_showArchiveTutorial = host->preference("archive-tutorial") != "off";
-        connect(host, &Host::preferenceChanged, this, [this](const QString &key, const QString &value) {
-            if (key == "archive-column-key-action") {
-                m_columnKeyPlays = value == "play";
-            } else if (key == ArchiveKeyboard::PreferenceKey) {
-                m_verticalCollections = ArchiveKeyboard::verticalCollections(value);
-                m_host->invalidate();
-            } else if (key == "archive-tutorial") {
-                m_showArchiveTutorial = value != "off";
-                m_host->invalidate();
-            }
-        });
-    }
+    };
+    bindTrackAction("archive-disc-action", m_discClickAction);
+    const auto *doubleClickSetting = SettingsSchema::find("archive-disc-double-click-action");
+    const auto applyDoubleClick = [this, doubleClickSetting](const QString &value) {
+        const auto mode = SettingsSchema::normalize(*doubleClickSetting, settingsContext(), value);
+        if (mode == "details") {
+            m_discDoubleClickAction = MusicLibrary::TrackAction::Details;
+        } else if (mode == "play") {
+            m_discDoubleClickAction = MusicLibrary::TrackAction::Play;
+        } else {
+            m_discDoubleClickAction.reset();
+        }
+    };
+    applyDoubleClick(host->preference("archive-disc-double-click-action"));
+    connect(host, &Host::preferenceChanged, this, [applyDoubleClick](const QString &changed, const QString &value) {
+        if (changed == "archive-disc-double-click-action") {
+            applyDoubleClick(value);
+        }
+    });
+    bindTrackAction("archive-enter-action", m_enterAction);
+    bindTrackAction("archive-track-key-action", m_trackKeyAction);
+    bindTrackAction("archive-wheel-action", m_wheelAction);
+    bindTrackAction("archive-drag-action", m_dragAction);
+    m_columnKeyPlays = host->preference("archive-column-key-action") == "play";
+    m_verticalCollections =
+        ArchiveKeyboard::verticalCollections(host->preference(ArchiveKeyboard::PreferenceKey));
+    m_showArchiveTutorial = host->preference("archive-tutorial") != "off";
+    connect(host, &Host::preferenceChanged, this, [this](const QString &key, const QString &value) {
+        if (key == "archive-column-key-action") {
+            m_columnKeyPlays = value == "play";
+        } else if (key == ArchiveKeyboard::PreferenceKey) {
+            m_verticalCollections = ArchiveKeyboard::verticalCollections(value);
+            m_host->invalidate();
+        } else if (key == "archive-tutorial") {
+            m_showArchiveTutorial = value != "off";
+            m_host->invalidate();
+        }
+    });
     connect(host, &Host::preferenceChanged, this,
             [this, textScaleSetting](const QString &key, const QString &value) {
                 if (key == "play-button-style") {
@@ -2557,8 +2555,8 @@ bool NativeHud::supportsTrackList() const {
 }
 
 void NativeHud::clickArchiveDisc(int index) {
-    auto action = m_responsive.compact() ? MusicLibrary::TrackAction::Play : m_discClickAction;
-    if (!m_responsive.compact() && m_discDoubleClickAction == MusicLibrary::TrackAction::Play) {
+    auto action = m_discClickAction;
+    if (m_discDoubleClickAction == MusicLibrary::TrackAction::Play) {
         action = MusicLibrary::TrackAction::Preview;
     }
     m_music->selectArchiveTrack(index, action, false);
