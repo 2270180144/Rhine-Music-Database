@@ -2528,12 +2528,12 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
         m_music->player.toggle();
         return;
     }
-    // “切歌不打开详情”开启后，资料库回车直接播放当前曲目。
     if (frame["mode"] == "archive" && m_music->archiveViewing() &&
         (value == "PageUp" || value == "PageDown")) {
-        m_music->archiveMoveTrack(value == "PageUp" ? -8 : 8, skipDetailOnSwitch);
+        m_music->archiveMoveTrack(value == "PageUp" ? -8 : 8, false);
         return;
     }
+    // “切歌不打开详情”开启后，资料库回车直接播放当前曲目。
     if (value == "Enter" && enterPlaysSelection()) {
         action("music:play");
         return;
