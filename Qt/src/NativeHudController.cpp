@@ -2536,8 +2536,7 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
     }
     // Home / End 跳到当前歌单首尾；播放与否与翻页键一致，跟随“切歌不打开详情”。
     if (frame["mode"] == "archive" && m_music->archiveViewing() && (value == "Home" || value == "End")) {
-        m_music->archiveSelectTrack(value == "Home" ? 0 : std::max(0, m_music->libraryTotal() - 1),
-                                    skipDetailOnSwitch);
+        m_music->archiveSelectTrack(m_music->archiveJumpTarget(value == "End"), skipDetailOnSwitch);
         return;
     }
     if (value == "Enter" && enterPlaysSelection()) {

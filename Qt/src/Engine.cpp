@@ -1738,10 +1738,10 @@ void Engine::handleNavigationKey(const QString &value, bool command, bool fromGa
         int step = trackStep;
         if (value == "PageUp" || value == "PageDown") {
             step = value == "PageUp" ? -8 : 8;
-        } else if (value == "Home") {
-            step = -music.archiveTrackIndex();
-        } else if (value == "End") {
-            step = std::max(0, music.libraryTotal() - 1) - music.archiveTrackIndex();
+        } else if (value == "Home" || value == "End") {
+            // 目标可能落在已加载页之后，实际选曲与补页由 HUD 的 archiveSelectTrack 完成。
+            const int target = music.archiveJumpTarget(value == "End");
+            step = target - std::max(0, music.archiveTrackIndex());
         }
         if (step != 0) {
             const auto count = music.libraryItems().size();
