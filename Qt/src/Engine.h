@@ -329,7 +329,7 @@ class Engine : public QObject {
 #endif
     void handleNavigationKey(const QString &key, bool command, bool fromGamepad);
     bool archiveInputAvailable(bool allowCompact = false) const;
-    bool archiveInputHit(QPointF point) const;
+    bool archiveInputHit(QPointF point, bool allowTrackList = false) const;
     bool coalescingTrackDrag() const;
     bool routeArchivePointer(const QString &type, QPointF point);
     bool routeArchiveWheel(QPointF point, QPointF pixel, QPoint angle, Qt::ScrollPhase phase);

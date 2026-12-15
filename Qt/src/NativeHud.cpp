@@ -639,7 +639,7 @@ QJsonObject NativeHud::sourceState() const {
         {"shortcutSettingsOpacity", m_shortcutSettingsMotion.opacity},
         {"archiveMaskStrength", archiveMaskStrength},
         {"trackListMode", trackListMode},
-        {"archiveTrackList", trackListMode && m_music->archiveViewing() && supportsTrackList()},
+        {"archiveTrackList", archiveTrackListActive() && m_music->archiveViewing() && supportsTrackList()},
         {"detailSort", detailSort},
         {"detailQuery", detailQuery},
         {"desktopMusicSearch", PlatformFeatures::DesktopMusicSearch},
@@ -987,6 +987,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     m_staticCommands = 0;
 #endif
     playerBounds.reset();
+    archiveTrackListBounds.reset();
     if (frame["mode"] == "boot") {
         playerOverflowBounds.reset();
         playerOverflowTrigger.reset();
@@ -1476,6 +1477,8 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     if (const int selection = m_responsive.takeArchiveSelection(); selection >= 0) {
         if (archiveOverview) {
             emit archiveOverviewPreviewRequested(selection);
+        } else if (m_music->archiveViewing()) {
+            m_music->selectArchiveTrack(selection, MusicLibrary::TrackAction::Preview, false);
         } else {
             m_music->selectLibraryIndex(selection);
         }
@@ -2114,6 +2117,7 @@ void NativeHud::archiveTrackList(double x, double width) {
     const auto first = std::max(0, int(std::floor(position)) - 5);
     const auto last = std::min(int(values.size()) - 1, int(std::ceil(position)) + 5);
     save();
+    archiveTrackListBounds = QRectF(x - 4., titleY - 290., width - (x - 4.), 610.);
     clip(x - 4, titleY - 290, width - x, 610);
     for (int index = first; index <= last; ++index) {
         const auto relative = index - position;

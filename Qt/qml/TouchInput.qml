@@ -195,30 +195,6 @@ Item {
         onCanceled: track = null
     }
 
-    // 场景和列表各自接收从本区域开始的拖动，跨区后不切换手势所有者。
-    Item {
-        visible: root.stage.compactLayout && root.backend.state.mode === "archive" && !root.backend.state.modal &&
-            !root.backend.state.viewer && !root.backend.state.lyricsMode && !root.backend.state.commentsMode &&
-            !root.backend.state.archiveColumnsActive
-        width: root.stage.width
-        height: (root.backend.state.archiveListY || 0) * root.stage.stageScale
-
-        DragHandler {
-            target: null
-            acceptedDevices: PointerDevice.TouchScreen
-            xAxis.enabled: false
-            property real previousY: 0
-            onActiveChanged: previousY = 0
-            onTranslationChanged: {
-                if (active) {
-                    const delta = translation.y - previousY;
-                    previousY = translation.y;
-                    root.backend.wheelInput(centroid.scenePressPosition.x / root.stage.stageScale, centroid.scenePressPosition.y / root.stage.stageScale, root.stage.compactLayout ? delta : delta / root.stage.stageScale, 0);
-                }
-            }
-        }
-    }
-
     // 在稳定的输入面上区分点击与拖动，内容重绘时仍保留原来的手势目标。
     MouseArea {
         id: compactScrollInput

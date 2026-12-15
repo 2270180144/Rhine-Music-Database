@@ -5885,6 +5885,105 @@ bool checkArchiveTrackListPlayback(Host &host, Glyphs &glyphs, const QJsonObject
     return music.archiveTrackIndex() == targetIndex && playbackStarts == 3 && music.frame["mode"] == "detail";
 }
 
+bool checkArchiveTrackListUnification(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    music.refreshArchive();
+    QJsonArray tracks;
+    for (int index = 0; index < 4; ++index) {
+        auto track = song(71 + index);
+        track["provider"] = music.provider;
+        tracks.append(track);
+    }
+    if (!music.openArchiveSnapshot("LoneTrail", tracks, tracks.first().toObject(), false)) {
+        qCritical() << "Failed to open archive snapshot for track list unification check";
+        return false;
+    }
+
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    int playbackStarts = 0;
+    QObject::connect(&music.player, &MusicPlayer::playbackStarting, &hud, [&] { ++playbackStarts; });
+    const QJsonObject archive{{"mode", "archive"}, {"detail", 1}, {"viewer", false}};
+
+    // 横屏开启孤星模式后应记录列表遮挡边界，关闭后清空。
+    hud.draw(archive, 1920., 10.);
+    if (hud.archiveTrackListActive() || hud.archiveTrackListBounds.has_value()) {
+        qCritical() << "Landscape archive started in track list mode unexpectedly";
+        return false;
+    }
+    hud.action("archive:tab-mode");
+    hud.draw(archive, 1920., 11.);
+    if (!hud.archiveTrackListActive() || !hud.archiveTrackListBounds ||
+        hud.archiveTrackListBounds->isEmpty()) {
+        qCritical() << "Landscape Lone Trail mode did not record archiveTrackListBounds";
+        return false;
+    }
+
+    // 横屏孤星模式下滚轮与键盘方向键均为非循环边界。
+    host.preferenceChanged("archive-wheel-action", "preview");
+    hud.scrollArchiveTracks(-1);
+    if (music.archiveTrackIndex() != 0) {
+        qCritical() << "Lone Trail wheel wrapped around at top";
+        return false;
+    }
+    hud.key("ArrowLeft", false);
+    if (music.archiveTrackIndex() != 0) {
+        qCritical() << "Lone Trail keyboard ArrowLeft wrapped around at top";
+        return false;
+    }
+    for (int step = 0; step < 5; ++step) {
+        hud.key("ArrowRight", false);
+    }
+    if (music.archiveTrackIndex() != tracks.size() - 1) {
+        qCritical() << "Lone Trail keyboard ArrowRight did not clamp at bottom";
+        return false;
+    }
+    hud.scrollArchiveTracks(1);
+    if (music.archiveTrackIndex() != tracks.size() - 1) {
+        qCritical() << "Lone Trail wheel wrapped around at bottom";
+        return false;
+    }
+
+    // 关闭孤星模式后，切换到竖屏应保持 archiveTrackListActive() 为 true，且按 Tab 不篡改横屏开关。
+    hud.action("archive:tab-mode");
+    hud.draw(archive, 1920., 12.);
+    if (hud.trackListMode || hud.archiveTrackListBounds.has_value()) {
+        qCritical() << "Disabling Lone Trail mode did not clear trackListMode or bounds";
+        return false;
+    }
+    constexpr double portraitWidth = 393. * 1080. / 852.;
+    hud.draw(archive, portraitWidth, 13., 393.);
+    if (!hud.compactLayout() || !hud.archiveTrackListActive() ||
+        !hud.state()["archiveTrackList"].toBool()) {
+        qCritical() << "Portrait mode did not activate unified Lone Trail state";
+        return false;
+    }
+    hud.key("Tab", false);
+    if (hud.trackListMode) {
+        qCritical() << "Portrait Tab key mutated desktop trackListMode preference";
+        return false;
+    }
+
+    // 竖屏下滚轮与键盘同样不循环，且单击 3D 唱片不受桌面双击设置串扰。
+    hud.scrollArchiveTracks(1);
+    if (music.archiveTrackIndex() != tracks.size() - 1) {
+        qCritical() << "Portrait scroll wrapped around at bottom";
+        return false;
+    }
+    hud.key("ArrowRight", false);
+    if (music.archiveTrackIndex() != tracks.size() - 1) {
+        qCritical() << "Portrait keyboard ArrowRight wrapped around at bottom";
+        return false;
+    }
+    host.preferenceChanged("archive-disc-double-click-action", "play");
+    hud.clickArchiveDisc(0);
+    if (music.archiveTrackIndex() != 0 || playbackStarts != 1) {
+        qCritical() << "Portrait disc click was downgraded by desktop double-click preference";
+        return false;
+    }
+    return true;
+}
+
 bool checkPortraitSettings(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     MusicLibrary music(&host, content);
     NativeHud hud(&host, &glyphs, &music, {});
@@ -13403,6 +13502,11 @@ int main(int argc, char **argv) {
             return 1;
         }
         return checkArchiveTrackListPlayback(host, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--archive-track-list")) {
+        Host host(root, true);
+        const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
+        return checkArchiveTrackListUnification(host, glyphs, content) ? 0 : 1;
     }
     if (application.arguments().contains("--glass")) {
         Host host(root, true);
