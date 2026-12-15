@@ -289,6 +289,11 @@ void ResponsiveHudCanvas::icon(QString name, double x, double y, double size, QJ
     }
     commands.append(QJsonArray{"restore"});
 }
+void ResponsiveHudCanvas::symbol(QString name, double cx, double cy, double pointSize, QString weight,
+                                 QJsonArray color) {
+    commands.append(
+        QJsonArray{"symbol", name, cx, cy, pointSize, weight, color.isEmpty() ? ink : color});
+}
 void ResponsiveHudCanvas::image(QString key, QRectF r) {
     if (!key.isEmpty() && (!m_content || (r.bottom() > m_clipTop && r.top() < contentBottom))) {
         commands.append(QJsonArray{"image", key, r.x(), r.y(), r.width(), r.height()});

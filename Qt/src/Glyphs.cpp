@@ -19,6 +19,7 @@
 #include <cmath>
 #include "render/HudPaintStats.h"
 #ifdef Q_OS_DARWIN
+#include "AppleHudGlass.h"
 #include <QDataStream>
 #include <QColorSpace>
 #include <QPaintEngine>
@@ -931,6 +932,62 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
             c.setPen(pen);
             c.setBrush(Qt::NoBrush);
             c.drawPath(shape);
+        } else if (op == "symbol") {
+            const QString name = a[1].toString();
+            const double cx = n(2);
+            const double cy = n(3);
+            const double pointSize = n(4);
+            if (outside(QRectF(cx - pointSize, cy - pointSize, pointSize * 2., pointSize * 2.))) {
+                ++culled;
+                continue;
+            }
+#ifdef Q_OS_DARWIN
+            const QString weight = a[5].toString();
+            const QColor tint = color(a[6]);
+            const auto dt = c.deviceTransform();
+            const double sx = std::hypot(dt.m11(), dt.m12());
+            const double sy = std::hypot(dt.m21(), dt.m22());
+            const double renderScale = std::clamp(std::max(sx, sy), 1., 6.);
+            const double quantizedScale = std::round(renderScale * 4.) / 4.;
+            const QString key = QStringLiteral("%1|%2|%3|%4|%5")
+                                    .arg(name)
+                                    .arg(pointSize, 0, 'f', 2)
+                                    .arg(weight)
+                                    .arg(quantizedScale, 0, 'f', 2)
+                                    .arg(tint.rgba(), 8, 16, QLatin1Char('0'));
+            QImage tinted;
+            {
+                QMutexLocker lock(&mutex);
+                if (const auto *cached = symbolCache.object(key)) {
+                    tinted = *cached;
+                }
+            }
+            if (tinted.isNull()) {
+                const QImage mask = renderAppleSymbol(name, pointSize, weight, quantizedScale);
+                if (!mask.isNull()) {
+                    tinted = QImage(mask.size(), QImage::Format_ARGB32_Premultiplied);
+                    tinted.fill(Qt::transparent);
+                    QPainter symbolPainter(&tinted);
+                    symbolPainter.drawImage(tinted.rect(), mask);
+                    symbolPainter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                    symbolPainter.fillRect(tinted.rect(), tint);
+                    symbolPainter.end();
+                    tinted.setDevicePixelRatio(quantizedScale);
+                    QMutexLocker lock(&mutex);
+                    symbolCache.insert(key, new QImage(tinted), qMax(1, int(tinted.sizeInBytes())));
+                }
+            }
+            if (!tinted.isNull()) {
+                const QSizeF logicalSize(tinted.width() / tinted.devicePixelRatio(),
+                                         tinted.height() / tinted.devicePixelRatio());
+                const QRectF target(cx - logicalSize.width() / 2., cy - logicalSize.height() / 2.,
+                                    logicalSize.width(), logicalSize.height());
+                c.save();
+                c.setRenderHint(QPainter::SmoothPixmapTransform, true);
+                c.drawImage(target, tinted);
+                c.restore();
+            }
+#endif
         } else if (op == "arc") {
             QPainterPath p;
             QRectF r(n(1) - n(3), n(2) - n(3), n(3) * 2, n(3) * 2);
@@ -1314,6 +1371,7 @@ void Glyphs::clearRasterCache() {
     QMutexLocker lock(&mutex);
     rasterText.clear();
     rasterCandidates.clear();
+    symbolCache.clear();
     rasterScratch = QImage();
     rasterHits = 0;
 }

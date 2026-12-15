@@ -564,7 +564,8 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
             c.roundedImage(m_player.cover, coverRect, 7.5);
         } else {
             c.roundedFill(coverRect, 7.5, {1., 1., 1., .10});
-            c.icon("queue-note", coverRect.x() + 8., coverRect.y() + 8., 18., {1., 1., 1., .55});
+            c.symbol("music.note", coverRect.center().x(), coverRect.center().y(), 16., "medium",
+                     {1., 1., 1., .55});
         }
         const QString subtitle = m_player.loading || m_player.failed ? m_player.status : m_player.artist;
         if (m_player.title.isEmpty()) {
@@ -575,9 +576,28 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
             c.text(m_player.title, 75., miniTop + 10., 13.5, 198., "demibold", {.97, .98, 1., 1.});
             c.text(subtitle, 75., miniTop + 29., 10.5, 198., "regular", {.84, .89, .96, .68});
         }
-        GlassPlayerBar::appendPlayIcon(c.commands, {303., miniTop + 26.}, 19., m_player, {.97, .98, 1., 1.});
-        const double nextAlpha = m_player.title.isEmpty() ? .42 : .94;
-        GlassPlayerBar::appendSkipIcon(c.commands, {345., miniTop + 26.}, 14., 1., {.97, .98, 1., nextAlpha});
+        const bool controlsEnabled = m_player.hasTrack || !m_player.title.isEmpty();
+        const HudGlassTabBar tabBarState{
+            .title = m_player.title,
+            .hasTrack = m_player.hasTrack,
+            .playing = m_player.playing,
+            .loading = m_player.loading,
+            .playPose = m_player.glassPlayPose,
+        };
+        const auto pose =
+            m_player.loading ? GlassPlayPose{} : m_player.glassPlayPose.value_or(GlassPlayPose{});
+        const double playAlpha =
+            (controlsEnabled ? .96 : .42) * pose.opacity * std::max(pose.pauseMix, 1. - pose.pauseMix);
+        c.save();
+        c.translate(303., miniTop + 26.);
+        if (pose.scale != 1.) {
+            c.commands.append(QJsonArray{"scale", pose.scale, pose.scale});
+        }
+        c.symbol(QString::fromLatin1(tabBarState.playSymbol()), 0., 0., 17., "medium",
+                 {.97, .98, 1., playAlpha});
+        c.restore();
+        const double nextAlpha = controlsEnabled ? .94 : .42;
+        c.symbol("forward.end.fill", 345., miniTop + 26., 17., "medium", {.97, .98, 1., nextAlpha});
         c.endGlassSurface();
 
         c.hit({marginX, miniTop, 262., GlassMiniHeight}, "player:detail", "打开当前歌曲播放页面");
@@ -588,7 +608,6 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         constexpr double innerLeft = marginX + 4.;
         const double slotWidth = (barWidth - 8.) / routesNav.size();
 
-        const QStringList iconsNav{"database", "compass", "search", "settings"};
         const int activeIndex = routesNav.indexOf(active);
         if (activeIndex >= 0) {
             const double pillX = tabIndicator("navigation", innerLeft + activeIndex * slotWidth);
@@ -598,10 +617,11 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         for (int index = 0; index < routesNav.size(); ++index) {
             const QRectF slot(innerLeft + index * slotWidth, tabTop, slotWidth, GlassTabHeight);
             const bool selected = active == routesNav[index];
-            const QJsonArray fg = selected ? c.amber : QJsonArray{.91, .94, .99, .78};
-            c.icon(iconsNav[index], slot.center().x() - 10., tabTop + 10., 20., fg);
-            c.centered(titles[index], slot.center().x(), tabTop + 43., 10.5, selected ? "demibold" : "regular",
-                       fg);
+            const QJsonArray fg = selected ? c.amber : QJsonArray{.91, .94, .99, .86};
+            c.symbol(QString::fromLatin1(hudGlassTabs[index].symbol), slot.center().x(), tabTop + 21., 19.,
+                     "medium", fg);
+            c.centered(titles[index], slot.center().x(), tabTop + 44., 10.5,
+                       selected ? "demibold" : "regular", fg);
             c.hit(slot, routesNav[index], titles[index]);
         }
         c.endGlassSurface();

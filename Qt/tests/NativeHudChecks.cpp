@@ -3246,12 +3246,73 @@ bool checkPortraitLiquidGlass(Host &host, Glyphs &glyphs, const QJsonObject &con
 
     // 5. macOS（无 nativeBottomBarInset）使用与横屏一致的轻量双胶囊液态玻璃与 Qt 热区。
     hud.nativeBottomBarInset.reset();
+    hud.reduced = true;
+    music.current["cover"] = QString();
+    music.player.current["cover"] = QString();
     hud.draw(archive, 500, 15.5);
     if (hud.glassSurfaces.size() != 2 || hud.glassSurfaces.front().tabBar.has_value() ||
         hud.glassSurfaces.back().tabBar.has_value() || !hasAction(hud.hits, "home") ||
         !hasAction(hud.hits, "player:toggle")) {
         qCritical() << "macOS portrait 2-capsule check failed" << hud.glassSurfaces.size()
                     << hasAction(hud.hits, "home") << hasAction(hud.hits, "player:toggle");
+        return false;
+    }
+    const auto hasGlassSymbol = [](const QJsonArray &cmds, const QString &name) {
+        return std::any_of(cmds.cbegin(), cmds.cend(), [&](const QJsonValue &value) {
+            const auto cmd = value.toArray();
+            return cmd.at(0) == "symbol" && cmd.at(1).toString() == name;
+        });
+    };
+    const auto hasGlassPathCommand = [](const QJsonArray &cmds) {
+        return std::any_of(cmds.cbegin(), cmds.cend(), [](const QJsonValue &value) {
+            return value.toArray().at(0) == "path";
+        });
+    };
+    const auto miniCmds = hud.glassSurfaces.front().commands;
+    const auto tabCmds = hud.glassSurfaces.back().commands;
+    if (!hasGlassSymbol(miniCmds, "music.note") || !hasGlassSymbol(miniCmds, "pause.fill") ||
+        !hasGlassSymbol(miniCmds, "forward.end.fill") || hasGlassPathCommand(miniCmds)) {
+        qCritical() << "macOS portrait mini-player did not emit expected SF Symbols";
+        return false;
+    }
+    for (const auto &tab : hudGlassTabs) {
+        if (!hasGlassSymbol(tabCmds, QString::fromLatin1(tab.symbol))) {
+            qCritical() << "macOS portrait tab bar missing SF Symbol" << tab.symbol;
+            return false;
+        }
+    }
+    if (hasGlassPathCommand(tabCmds)) {
+        qCritical() << "macOS portrait tab bar should not emit hand-drawn path icons";
+        return false;
+    }
+#ifdef Q_OS_DARWIN
+    const auto hasVisiblePixels = [&](const HudGlassSurface &surface) {
+        const QSize size(qCeil(surface.bounds.width()), qCeil(surface.bounds.height()));
+        QImage canvas(size, QImage::Format_ARGB32_Premultiplied);
+        canvas.fill(Qt::transparent);
+        QPainter painter(&canvas);
+        painter.translate(-surface.bounds.topLeft());
+        glyphs.commands(painter, surface.commands, [&host](QString key) { return host.image(key); }, true);
+        painter.end();
+        for (int y = 0; y < canvas.height(); ++y) {
+            const auto *row = reinterpret_cast<const QRgb *>(canvas.constScanLine(y));
+            for (int x = 0; x < canvas.width(); ++x) {
+                if (qAlpha(row[x]) > 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    if (!hasVisiblePixels(hud.glassSurfaces.front()) || !hasVisiblePixels(hud.glassSurfaces.back())) {
+        qCritical() << "macOS portrait SF Symbol rasterization produced empty output";
+        return false;
+    }
+#endif
+    music.player.state["playing"] = false;
+    hud.draw(archive, 500, 15.55);
+    if (hud.glassSurfaces.size() != 2 || !hasGlassSymbol(hud.glassSurfaces.front().commands, "play.fill")) {
+        qCritical() << "macOS portrait mini-player did not switch back to play.fill";
         return false;
     }
     hud.openModal("search");
