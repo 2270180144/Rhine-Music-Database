@@ -1876,7 +1876,7 @@ void NativeHud::archiveShortcutGuide(bool canReturnToPlaying, double bottom) {
         }
     }
     const double keyX = 60. + labelWidth + 18.;
-    const int lastRow = 4 + int(playBindings.size()) + (showEscape ? 1 : 0);
+    const int lastRow = 5 + int(playBindings.size()) + (showEscape ? 1 : 0);
     const double firstRowY = bottom - shortcutGuideKeyHeight * guideScale / 2. - lastRow * rowHeight;
     double guideRight = keyX;
     const auto row = [&](int index, const QString &label, const QStringList &keys, bool longPress = false) {
@@ -1892,9 +1892,10 @@ void NativeHud::archiveShortcutGuide(bool canReturnToPlaying, double bottom) {
 #else
     row(2, "前后跳 8 首", {"PgUp", "PgDn"});
 #endif
-    row(3, "点选唱片", {});
-    row(4, "长按切换专辑", {}, true);
-    int playRow = 5;
+    row(3, "跳转到歌单首尾", {"Home", "End"});
+    row(4, "点选唱片", {});
+    row(5, "长按切换专辑", {}, true);
+    int playRow = 6;
     for (const auto &[label, binding] : playBindings) {
         row(playRow++, label, {binding});
     }
