@@ -11056,7 +11056,10 @@ static bool checkPlaybackPresets(Host &host, Glyphs &glyphs, const QJsonObject &
     // 复用测试进程的临时配置目录，验证真实偏好读写，无需启动播放服务。
     const QScopedValueRollback offline(host.offline, false);
     const auto hasPreset = [&](const QString &label) { return displayLabel(*preset, context) == label; };
-    if (!hasPreset(QStringLiteral("播放优先"))) {
+    const auto defaultPresetId = RHINE_MOBILE ? QStringLiteral("browse-first") : QStringLiteral("playback-first");
+    const auto defaultPresetLabel =
+        RHINE_MOBILE ? QStringLiteral("浏览优先") : QStringLiteral("播放优先");
+    if (resolvedDefault(*preset, context) != defaultPresetId || !hasPreset(defaultPresetLabel)) {
         return false;
     }
 
@@ -11120,10 +11123,20 @@ static bool checkPlaybackPresets(Host &host, Glyphs &glyphs, const QJsonObject &
         return false;
     }
     hud.action("setting:playback-preset:playback-first");
-    for (const auto &entry : browseValues) {
-        const auto &setting = *find(QLatin1String(entry.first));
-        if (read(setting, context).canonical != resolvedDefault(setting, context)) {
-            qCritical() << "播放优先未恢复平台默认值" << entry.first;
+    const QPair<const char *, const char *> playbackValues[]{
+        {"archive-disc-action", "play"},
+        {"archive-disc-double-click-action", "details"},
+        {"archive-enter-action", "play"},
+        {"archive-arrow-keys", "vertical-collections"},
+        {"archive-track-key-action", "preview"},
+        {"archive-column-key-action", "preview"},
+        {"archive-wheel-action", "play"},
+        {"archive-drag-action", "play"},
+    };
+    for (const auto &[id, value] : playbackValues) {
+        const auto &setting = *find(QLatin1String(id));
+        if (read(setting, context).canonical != QLatin1String(value)) {
+            qCritical() << "播放优先未应用统一预设" << id;
             return false;
         }
     }
@@ -11489,23 +11502,29 @@ static bool checkLibraryCovers(const QString &root, Glyphs &glyphs, const QJsonO
 static bool checkDesktopHudRouting(Host &host, Glyphs &glyphs, const QString &root,
                                    const QJsonObject &content) {
     const bool desktopHud = PlatformFeatures::desktopHudAvailable();
-    const bool iPad = PlatformFeatures::isIPad();
-    const QPair<const char *, const char *> defaults[]{
-        {"archive-disc-action", iPad ? "preview" : "play"},
-        {"archive-disc-double-click-action", "details"},
-        {"archive-enter-action", iPad ? "details" : "play"},
-        {"archive-track-key-action", "preview"},
-        {"archive-column-key-action", "preview"},
-        {"archive-wheel-action", iPad ? "preview" : "play"},
-        {"archive-drag-action", iPad ? "preview" : "play"},
-    };
+    const auto defaultPresetId = RHINE_MOBILE ? QStringLiteral("browse-first") : QStringLiteral("playback-first");
+    const auto *presetSetting = SettingsSchema::find("playback-preset");
+    if (!presetSetting || SettingsSchema::resolvedDefault(*presetSetting, {}) != defaultPresetId) {
+        return false;
+    }
+    const auto defaults = SettingsSchema::playbackPresetValues(defaultPresetId, {});
+    if (defaults.size() != 8) {
+        return false;
+    }
     for (const auto &[id, expected] : defaults) {
         const auto *setting = SettingsSchema::find(id);
+        const QString alt = id == QLatin1String("archive-arrow-keys")
+                                ? QStringLiteral("vertical-tracks")
+                                : QStringLiteral("play");
         if (!setting || SettingsSchema::resolvedDefault(*setting, {}) != expected ||
             SettingsSchema::normalize(*setting, {}, {}) != expected ||
-            SettingsSchema::normalize(*setting, {}, "play") != "play") {
+            SettingsSchema::normalize(*setting, {}, alt) != alt) {
             return false;
         }
+    }
+    const auto *discClickSetting = SettingsSchema::find("archive-disc-action");
+    if (!discClickSetting || SettingsSchema::enabled(*discClickSetting, {}) != (!RHINE_MOBILE)) {
+        return false;
     }
     for (const auto *id : {"archive-disc-action", "archive-disc-double-click-action", "archive-drag-action",
                            "archive-shortcuts-settings", "archive-tutorial", "lyrics-font-scale", "lyrics-blur"}) {
