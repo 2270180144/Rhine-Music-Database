@@ -298,16 +298,22 @@ class Painter {
             }
         }
         const bool edits = !model.rename.action.isEmpty() || !model.remove.action.isEmpty();
-        if (edits) {
+        const bool hide = !model.hidePlaylist.action.isEmpty();
+        if (edits || hide) {
             rule(sx, 858, sideWidth, 0.3);
         }
         textButton(model.rename, sx, 866, sideWidth / 2 - 6, 30, 12, ink);
         textButton(model.remove, sx + sideWidth / 2, 866, sideWidth / 2, 30, 12, ink);
+        const auto hideY = edits ? 900. : 866.;
+        if (hide) {
+            textButton(model.hidePlaylist, sx, hideY, sideWidth, 30, 12, ink);
+        }
+        const auto subscribeTop = hide ? hideY + 36. : 900.;
         if (!model.subscribe.action.isEmpty()) {
-            rule(sx, 900, sideWidth, 0.3);
-            canvas.hit(sx, 904, sideWidth, 40, model.subscribe.action, model.subscribe.label);
-            canvas.text(canvas.fit(model.subscribe.label, 14, sideWidth, "regular"), sx, 914, 14, "regular",
-                        0, model.subscribe.selected ? amber : ink);
+            rule(sx, subscribeTop, sideWidth, 0.3);
+            canvas.hit(sx, subscribeTop + 4, sideWidth, 40, model.subscribe.action, model.subscribe.label);
+            canvas.text(canvas.fit(model.subscribe.label, 14, sideWidth, "regular"), sx, subscribeTop + 14, 14,
+                        "regular", 0, model.subscribe.selected ? amber : ink);
         }
     }
 

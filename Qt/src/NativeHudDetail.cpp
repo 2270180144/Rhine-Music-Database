@@ -1372,6 +1372,9 @@ void NativeHud::container(double width, double opacity) {
         card.rename = {"修改名称", "music:rename-playlist"};
         card.remove = {"删除歌单", "music:delete-playlist"};
     }
+    if (item["kind"] == "playlist" && !item["virtual"].toBool() && !item["special"].toBool()) {
+        card.hidePlaylist = {"隐藏此歌单", "music:hide-playlist"};
+    }
     const auto subscribeRoute =
         item["kind"] == "playlist" ? "/playlist/subscribe" : "/" + item["kind"].toString() + "/sub";
     if (!item["virtual"].toBool() && !item["special"].toBool() && music.canMutate(subscribeRoute)) {

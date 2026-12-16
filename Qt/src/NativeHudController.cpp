@@ -13,6 +13,7 @@
 #include "MusicData.h"
 #include "MusicDiscover.h"
 #include "ProviderRegistry.h"
+#include "PluginSettings.h"
 #include "render/RenderModePolicy.h"
 #include <QGuiApplication>
 #include <QJsonDocument>
@@ -1451,6 +1452,25 @@ void NativeHud::action(QString value) {
     }
     if (value.startsWith("audio-cache:")) {
         applyAudioCacheAction(value);
+        return;
+    }
+    if (value.startsWith("plugin-setting:")) {
+        const auto rest = value.mid(15);
+        const auto first = rest.indexOf(':');
+        const auto second = rest.indexOf(':', first + 1);
+        if (first > 0 && second > first) {
+            const auto provider = rest.left(first);
+            const auto id = rest.mid(first + 1, second - first - 1);
+            const auto rawValue = rest.mid(second + 1);
+            for (const auto &entry : ProviderRegistry::instance().pluginSettings(provider)) {
+                const auto definition = entry.toObject();
+                if (definition.value("id").toString() == id) {
+                    m_host->setPreference(PluginSettings::preferenceKey(provider, id),
+                                          PluginSettings::effectiveValue(definition, rawValue));
+                    break;
+                }
+            }
+        }
         return;
     }
     if (value.startsWith("setting:")) {

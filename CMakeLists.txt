@@ -1223,6 +1223,16 @@ else()
     set_tests_properties(qt_glyphs_regression qt_disc_label_cache_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
+qt_add_executable(RhineIssue231Regression Qt/tests/Issue231Checks.cpp)
+target_link_libraries(RhineIssue231Regression PRIVATE RhineCore)
+target_include_directories(RhineIssue231Regression PRIVATE Qt/src)
+if(MSVC)
+    target_compile_options(RhineIssue231Regression PRIVATE /utf-8)
+endif()
+add_test(NAME qt_issue231_regression COMMAND RhineIssue231Regression
+                                           "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
+set_tests_properties(qt_issue231_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 qt_add_executable(RhineNativeHudRegression Qt/tests/NativeHudChecks.cpp)
 target_compile_definitions(RhineNativeHudRegression PRIVATE RHINE_HUD_REGRESSION_TEST_MAIN)
 target_link_libraries(RhineNativeHudRegression PRIVATE RhineCore)

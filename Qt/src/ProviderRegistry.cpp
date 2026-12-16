@@ -1,4 +1,5 @@
 #include "ProviderRegistry.h"
+#include "PluginSettings.h"
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -10,7 +11,9 @@ const QStringList descriptorFields{
     "capabilities",  "operations", "library",     "quality",  "login",
     "discover",      "lyrics",     "media",       "externalPlayback", "cache",
     "runtime",       "attribution", "links",      "strings",   "search",
+    "settings",
 };
+
 bool validDescriptor(const QJsonObject &value) {
     return value["schemaVersion"].toInt(2) == 2 && !value["id"].toString().isEmpty() &&
            value["display"].isObject() && value["capabilities"].isObject();
@@ -21,6 +24,10 @@ bool validDescriptor(const QJsonObject &value) {
 ProviderRegistry &ProviderRegistry::instance() {
     static ProviderRegistry registry;
     return registry;
+}
+
+QJsonArray ProviderRegistry::pluginSettings(const QString &id) const {
+    return PluginSettings::normalize(m_descriptors.value(id).value("settings").toArray());
 }
 
 void ProviderRegistry::load(const QString &root, const QJsonArray &verified) {

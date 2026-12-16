@@ -147,6 +147,40 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
     if (music.isLocal() && (name == "source" || name == "official")) {
         return;
     }
+    if (name == "hide-playlist") {
+        const auto item = music.directory && music.directory->item["kind"] == "playlist"
+                              ? music.directory->item
+                              : (music.current["kind"] == "playlist" ? music.current : QJsonObject{});
+        if (item.isEmpty() || !music.hidePlaylist(item)) {
+            return;
+        }
+        if (music.directory && music.directory->item["id"] == item["id"] && music.directory->item["kind"] == "playlist") {
+            music.leaveDirectory();
+        }
+        music.refreshArchive();
+        music.status = QStringLiteral("已隐藏歌单：") + item["title"].toString();
+        music.changed();
+        m_host->invalidate();
+        return;
+    }
+    if (name == "restore-hidden-playlist") {
+        const auto id = QUrl::fromPercentEncoding(parts.value(2).toUtf8());
+        const auto records = music.hiddenPlaylists();
+        QString title = id;
+        for (const auto &entry : records) {
+            if (entry.toObject()["id"].toString() == id) {
+                title = entry.toObject()["title"].toString(id);
+                break;
+            }
+        }
+        if (music.restoreHiddenPlaylist(id)) {
+            music.refreshArchive();
+            music.status = QStringLiteral("已恢复歌单：") + title;
+            music.changed();
+            m_host->invalidate();
+        }
+        return;
+    }
     if (name == "playlist-search" || name == "playlist-search-close" || name == "playlist-search-clear") {
         if (music.current["kind"] != "playlist" || frame["mode"] != "detail") {
             return;
