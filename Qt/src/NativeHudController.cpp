@@ -1866,6 +1866,16 @@ void NativeHud::action(QString value) {
     }
     if (value.startsWith("discover:")) {
         auto &discover = *music.discover;
+        auto leaveLyrics = [&] {
+            if (!lyricsMode) {
+                return false;
+            }
+            lyricsMode = false;
+            music.followPlaybackForLyrics = false;
+            suspendLyricsControls();
+            m_lyricsBrowse.reset();
+            return true;
+        };
         const auto name = parts.value(1);
         if (name == "tab") {
             discoverScroll = 0;
@@ -1876,32 +1886,54 @@ void NativeHud::action(QString value) {
                 discover.loadCategories();
             }
         } else if (name == "item") {
+            bool indexValid = false;
             if (parts.size() >= 4) {
                 const auto displaySection = parts.value(2);
                 const auto source = displaySection == "featured" || displaySection == "recommended"
                                         ? QStringLiteral("playlists")
                                         : displaySection;
-                discover.openSection(source, parts.value(3).toInt());
+                const auto index = parts.value(3).toInt(&indexValid);
+                const auto section = discover.sections.constFind(source);
+                if (!indexValid || section == discover.sections.cend() || index < 0 ||
+                    index >= section->items.size()) {
+                    return;
+                }
+                leaveLyrics();
+                discover.openSection(source, index);
             } else {
-                discover.open(parts.value(2).toInt());
+                const auto index = parts.value(2).toInt(&indexValid);
+                if (!indexValid || index < 0 || index >= discover.items.size()) {
+                    return;
+                }
+                leaveLyrics();
+                discover.open(index);
             }
             closeModal();
         } else if (name == "section-retry") {
             discover.ensureSection(parts.value(2));
         } else if (name == "open") {
+            const bool hadLyrics = leaveLyrics();
             if (music.openDaily()) {
                 closeModal();
+            } else if (hadLyrics) {
+                lyricsMode = true;
+                music.followPlaybackForLyrics = true;
             }
         } else if (name == "play-daily") {
+            const bool hadLyrics = leaveLyrics();
             if (music.openDaily()) {
                 music.playDirectory();
                 closeModal();
+            } else if (hadLyrics) {
+                lyricsMode = true;
+                music.followPlaybackForLyrics = true;
             }
         } else if (name == "play") {
             bool indexValid = false;
             const auto index = parts.value(2).toInt(&indexValid);
             if (indexValid && index >= 0 && index < discover.items.size()) {
                 const auto item = discover.items.at(index).toObject();
+                leaveLyrics();
                 if (music.openArchiveCollection(item, true, true)) {
                     closeModal();
                 } else {

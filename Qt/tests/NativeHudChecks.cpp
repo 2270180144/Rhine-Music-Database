@@ -9564,6 +9564,58 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
     if (!music.archiveBack() || music.archiveColumnPosition() != originColumn || music.current["id"] != "3") {
         return false;
     }
+
+    // 播放中展开歌词页时，从“我的音乐”和“发现音乐”切歌应退出歌词跟随并切换到目标曲目。
+    music.player.current = tracks.first().toObject();
+    hud.modal.clear();
+    hud.closing = false;
+    hud.action("player:lyrics");
+    hud.openModal("saved");
+    hud.musicCollection = 1;
+    hud.draw(lyricsFrame, 1920, 60.0);
+    hud.action("music:result:1:1");
+    music.player.changed();
+    if (hud.lyricsMode || music.followPlaybackForLyrics || !hud.closing || music.current["id"] != "2") {
+        qCritical() << "Selecting a track from My Music did not exit lyrics and switch tracks";
+        return false;
+    }
+
+    hud.modal.clear();
+    hud.closing = false;
+    hud.action("player:lyrics");
+    hud.openModal("discover");
+    music.discover->items = {makeTrack(91), makeTrack(92)};
+    hud.draw(lyricsFrame, 1920, 60.2);
+    hud.action("discover:item:-1");
+    if (!hud.lyricsMode || !music.followPlaybackForLyrics || hud.closing) {
+        qCritical() << "An unavailable discover item exited the lyrics page";
+        return false;
+    }
+    hud.action("discover:item:1");
+    music.player.changed();
+    if (hud.lyricsMode || music.followPlaybackForLyrics || !hud.closing || music.current["id"] != "92") {
+        qCritical() << "Selecting a track from Discover did not exit lyrics and switch tracks";
+        return false;
+    }
+
+    hud.modal.clear();
+    hud.closing = false;
+    hud.action("player:lyrics");
+    hud.openModal("discover");
+    music.discover->items = {};
+    hud.draw(lyricsFrame, 1920, 60.4);
+    hud.action("discover:open");
+    if (!hud.lyricsMode || !music.followPlaybackForLyrics || hud.closing) {
+        qCritical() << "Opening an empty daily discover list exited the lyrics page";
+        return false;
+    }
+    music.discover->items = {makeTrack(93), makeTrack(94)};
+    hud.action("discover:open");
+    music.player.changed();
+    if (hud.lyricsMode || music.followPlaybackForLyrics || !hud.closing || music.current["id"] != "93") {
+        qCritical() << "Opening daily discover songs did not exit lyrics and switch tracks";
+        return false;
+    }
     return true;
 }
 
