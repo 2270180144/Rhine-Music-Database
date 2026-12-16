@@ -441,6 +441,7 @@ Item {
                 if (rhine.state.closing) {
                     return;
                 }
+                inputLayer.forceActiveFocus();
                 dragOriginY = mouse.y;
                 lastDragY = mouse.y;
                 dragged = false;
