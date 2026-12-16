@@ -2,6 +2,7 @@
 #include "AppStorage.h"
 #include "MusicData.h"
 #include "MusicDiscover.h"
+#include "MusicGrouping.h"
 #include "PlatformFeatures.h"
 #include <QDateTime>
 #include <QDir>
@@ -328,8 +329,9 @@ bool NativeApplication::restoreSessionState(const QJsonObject &saved) {
     const auto tab = view["tab"].toString();
     hud.tab = QStringList{"overview", "notes", "history"}.contains(tab) ? tab : "overview";
     hud.query = view["query"].toString();
-    hud.groupBy = view["groupBy"].toString("none");
-    hud.activeGroup = view["activeGroup"].toString();
+    const auto savedGroupBy = view["groupBy"].toString("none");
+    hud.groupBy = MusicGrouping::normalize(savedGroupBy, music.isLocal());
+    hud.activeGroup = hud.groupBy == savedGroupBy ? view["activeGroup"].toString() : QString();
     hud.artistTab = view["artistTab"].toString("songs");
     hud.listOffset = nonnegative(view["listOffset"]);
     hud.trackOffset = nonnegative(view["trackOffset"]);

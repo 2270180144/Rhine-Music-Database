@@ -2,6 +2,7 @@
 #include "ResponsiveHudLayout.h"
 #include "GlassPlayerBar.h"
 #include "MusicData.h"
+#include "MusicGrouping.h"
 #include "ProviderRegistry.h"
 #include <algorithm>
 #include <cmath>
@@ -34,6 +35,32 @@ void terminalSection(ResponsiveHudCanvas &c, double y, const QString &number, co
 QString collectionPlayRoute(const QJsonObject &item) {
     const auto json = QJsonDocument(item).toJson(QJsonDocument::Compact);
     return "mobile:play-collection:" + QString::fromUtf8(QUrl::toPercentEncoding(QString::fromUtf8(json)));
+}
+double groupingStrip(ResponsiveHudCanvas &c, const QJsonObject &s, double y) {
+    if (!s["showGrouping"].toBool()) {
+        return y;
+    }
+    const auto modes = MusicGrouping::modes(s["localMusic"].toBool());
+    const auto selected = s["groupBy"].toString();
+    double x = 20.;
+    double row = y;
+    const auto place = [&](const QString &label, const QString &action, bool active) {
+        const double width = std::min(353., c.measure(label, 11, "regular") + 18.);
+        if (x > 20. && x + width > 373.) {
+            x = 20.;
+            row += 44.;
+        }
+        c.chip({x, row, width, 36.}, label, action, active);
+        x += width + 6.;
+    };
+    for (int index = 0; index < modes.size(); ++index) {
+        place(modes.at(index).compactLabel, "music:group:" + QString::number(index),
+              selected == modes.at(index).key);
+    }
+    if (!s["activeGroup"].toString().isEmpty()) {
+        place(QStringLiteral("← 全部分组"), QStringLiteral("music:group-back"), false);
+    }
+    return row + 44.;
 }
 }
 /** 主界面列表顶部；上方留给页头与真实场景，下方到迷你栏。 */
@@ -1508,6 +1535,9 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
         c.button({20, y, 172, 44}, "▶ 播放全部", "mobile:play-liked", true);
         c.button({201, y, 172, 44}, "查看队列", "player:open");
         y += 63;
+        if (s["showGrouping"].toBool()) {
+            y = groupingStrip(c, s, y);
+        }
         for (int index = 0; index < entries.size(); ++index) {
             auto entry = entries[index].toObject();
             const int row = entry["index"].toInt(index);
@@ -1587,6 +1617,9 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
         c.fill({tabIndicator(search ? "search" : "collections", 20 + selectedType * 90.), y + 39, 76, 2},
                c.amber);
         y += 53;
+    }
+    if (s["showGrouping"].toBool()) {
+        y = groupingStrip(c, s, y);
     }
     const bool searching =
         search && s[scopedPlaylistSearch ? "playlistSearchLoading" : "searchLoading"].toBool();
