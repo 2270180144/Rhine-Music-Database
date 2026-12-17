@@ -9556,18 +9556,30 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
         qCritical() << "Enter did not respect the detail autoplay preference";
         return false;
     }
-    host.preferenceChanged("archive-track-key-action", "play");
     hud.skipDetailOnSwitch = true;
+    host.preferenceChanged("archive-track-key-action", "preview");
     hud.key("PageDown", false);
-    const bool pageDown = music.archiveTrackIndex() == 2;
+    const bool pageDown = music.archiveTrackIndex() == 2 && playRequests == started;
+    hud.key("PageDown", false);
+    const bool pageDownWrap = music.archiveTrackIndex() == 1 && playRequests == started;
     hud.key("PageUp", false);
-    const bool pageUp = music.archiveTrackIndex() == 0;
+    const bool pageUpWrap = music.archiveTrackIndex() == 2 && playRequests == started;
+    hud.key("PageUp", false);
+    const bool pageUp = music.archiveTrackIndex() == 0 && playRequests == started;
+    host.preferenceChanged("archive-track-key-action", "play");
+    hud.key("PageDown", false);
+    hud.key("PageUp", false);
+    const bool pagingIgnoredPlayPreset =
+        music.archiveTrackIndex() == 0 && playRequests == started;
     hud.key(previousTrackKey, false);
-    const bool previous = music.archiveTrackIndex() == 2;
+    const bool previous = music.archiveTrackIndex() == 2 && playRequests == started + 1;
     hud.key(nextTrackKey, false);
-    if (!pageDown || !pageUp || !previous || music.archiveTrackIndex() != 0 ||
-        playRequests != started + 4) {
-        qCritical() << "Archive keyboard paging or single-track playback did not wrap";
+    const bool next = music.archiveTrackIndex() == 0 && playRequests == started + 2;
+    hud.key("Enter", false);
+    const bool enterPlays = playRequests == started + 3;
+    if (!pageDown || !pageDownWrap || !pageUpWrap || !pageUp || !pagingIgnoredPlayPreset || !previous ||
+        !next || !enterPlays) {
+        qCritical() << "Archive keyboard paging or single-track playback did not follow the key actions";
         return false;
     }
     hud.skipDetailOnSwitch = false;
