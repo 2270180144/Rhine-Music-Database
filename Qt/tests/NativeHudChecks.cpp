@@ -8649,6 +8649,47 @@ bool checkSirenSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonO
         qCritical() << "Spotlight did not jump into the local Siren playlist";
         return false;
     }
+
+    // 塞壬唱片等在线音源命中音频缓存时，横屏和竖屏应标注为「本地缓存」而非「本地」（#138）。
+    music.player.current = second;
+    music.player.loading = false;
+    music.player.failed = false;
+    music.player.cachedPlayback = true;
+    music.player.actualQuality = "lossless";
+    music.player.state["quality"] = "lossless";
+    QJsonObject detailFrame = frame;
+    detailFrame["mode"] = "detail";
+    detailFrame["detail"] = 1.;
+    hud.modal.clear();
+    hud.closing = false;
+    const auto collectText = [](const QJsonArray &commands) {
+        QStringList texts;
+        for (const auto &entry : commands) {
+            const auto op = entry.toArray();
+            if (op.size() >= 2 && (op.at(0) == "text" || op.at(0) == "text-center" || op.at(0) == "text-right")) {
+                texts.append(op.at(1).toString());
+            }
+        }
+        return texts;
+    };
+    hud.draw(detailFrame, 1920., 14.);
+    const auto landscapeTexts = collectText(hud.commands);
+    if (!landscapeTexts.contains(QStringLiteral("本地缓存")) || landscapeTexts.contains(QStringLiteral("本地"))) {
+        qCritical() << "Landscape cached Siren track did not label badge as 本地缓存 (#138)" << landscapeTexts;
+        return false;
+    }
+    hud.draw(detailFrame, 520., 14.2);
+    const auto portraitTexts = collectText(hud.commands);
+    const bool hasPortraitCached = std::any_of(portraitTexts.cbegin(), portraitTexts.cend(), [](const QString &t) {
+        return t.contains(QStringLiteral("· 本地缓存"));
+    });
+    const bool hasPortraitLegacyLocal = std::any_of(portraitTexts.cbegin(), portraitTexts.cend(), [](const QString &t) {
+        return t.endsWith(QStringLiteral("· 本地"));
+    });
+    if (!hasPortraitCached || hasPortraitLegacyLocal) {
+        qCritical() << "Portrait cached Siren track did not label quality as 本地缓存 (#138)" << portraitTexts;
+        return false;
+    }
     return true;
 }
 
