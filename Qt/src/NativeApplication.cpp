@@ -505,8 +505,30 @@ void NativeApplication::pointer(QString type, double x, double y) {
         const auto region = hud.state()["playerBounds"].toObject();
         if (!hud.modal.isEmpty() || hud.lyricsMode || hud.commentsMode || hud.frame["mode"] == "detail" ||
             (!region.isEmpty() && y >= region["y"].toDouble())) {
-            m_dragging = false;
-            m_moved = false;
+            if (hud.modal.isEmpty() && hud.lyricsMode) {
+                if (type == "pointerdown") {
+                    m_dragging = true;
+                    m_moved = false;
+                    m_down = {x, y};
+                } else if (type == "pointermove" && m_dragging &&
+                           std::hypot(x - m_down.x(), y - m_down.y()) > 6) {
+                    m_moved = true;
+                } else if (type == "pointerup") {
+                    const bool isClick =
+                        m_dragging && !m_moved && std::hypot(x - m_down.x(), y - m_down.y()) <= 6;
+                    m_dragging = false;
+                    m_moved = false;
+                    if (isClick) {
+                        hud.revealLyricsControls();
+                    }
+                } else if (type == "pointercancel" || type == "pointerleave") {
+                    m_dragging = false;
+                    m_moved = false;
+                }
+            } else {
+                m_dragging = false;
+                m_moved = false;
+            }
             m_scene->pointer("pointercancel", 0, 0);
             return;
         }

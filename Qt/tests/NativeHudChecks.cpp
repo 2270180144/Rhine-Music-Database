@@ -6480,6 +6480,191 @@ bool checkPortraitGlassContrast(Host &host, Glyphs &glyphs, const QJsonObject &c
     return true;
 }
 
+bool checkLyricsPointerReveal(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    NativeScene scene(root);
+    NativeApplication app(&host, &glyphs, &scene, content);
+    app.music.current = song(1);
+    app.music.player.current = song(1);
+    app.music.player.lyrics.applyPlaybackSnapshot(
+        {{"document", QJsonObject{{"lines", QJsonArray{QJsonObject{{"text", "第一句测试歌词"},
+                                                                   {"startMs", 0}},
+                                                       QJsonObject{{"text", "第二句测试歌词"},
+                                                                   {"startMs", 5000}}}}}},
+         {"index", 0},
+         {"status", "ready"}});
+    app.hud.reduced = true;
+    constexpr double width = 393. * 1080 / 852;
+    const QJsonObject frame{{"mode", "detail"}, {"detail", 1}};
+    app.hud.draw(frame, width, 50);
+    const auto freePoint = [](const NativeHud &target, double maxWidth) {
+        for (double y = 20.; y < 1060.; y += 16.) {
+            for (double x = 12.; x < maxWidth - 72.; x += 16.) {
+                bool inside = false;
+                for (const auto &value : target.hits) {
+                    const auto hit = value.toObject();
+                    const QRectF rect(hit["x"].toDouble(), hit["y"].toDouble(),
+                                      hit["width"].toDouble(), hit["height"].toDouble());
+                    if (rect.contains(QPointF(x, y))) {
+                        inside = true;
+                        break;
+                    }
+                }
+                if (!inside) {
+                    return QPointF(x, y);
+                }
+            }
+        }
+        return QPointF();
+    };
+    const auto hideControls = [&](double time) {
+        app.hud.lyricsControlsVisible = false;
+        app.hud.m_lyricsControlsMotion.set(false, time, true);
+        app.hud.draw(frame, width, time);
+    };
+    if (!app.hud.compactLayout() || !app.hud.modal.isEmpty() || app.hud.lyricsMode) {
+        qCritical() << "Compact pointer lyrics fixture was not in the expected detail state";
+        return false;
+    }
+    auto point = freePoint(app.hud, width);
+    if (point.isNull()) {
+        qCritical() << "Could not find a non-hit point for compact pointer checks";
+        return false;
+    }
+    const bool controlsBeforeNonLyrics = app.hud.lyricsControlsVisible;
+    app.hud.action("mobile:lyrics-reveal");
+    app.pointer("pointerdown", point.x(), point.y());
+    app.pointer("pointerup", point.x(), point.y());
+    if (app.hud.lyricsMode || app.hud.lyricsControlsVisible != controlsBeforeNonLyrics) {
+        qCritical() << "Compact pointer interaction changed controls outside lyrics mode";
+        return false;
+    }
+    app.hud.action("player:lyrics");
+    app.hud.draw(frame, width, 100);
+    if (!app.hud.compactLayout() || !app.hud.lyricsMode || !app.hud.lyricsControlsVisible ||
+        getHit(app.hud.hits, "player:toggle").isEmpty()) {
+        qCritical() << "Compact pointer fixture did not enter visible lyrics controls";
+        return false;
+    }
+    const auto visiblePlayerBounds = app.hud.state()["playerBounds"].toObject();
+    hideControls(100.5);
+    point = freePoint(app.hud, width);
+    if (point.isNull() || app.hud.state()["lyricsControlsOpacity"].toDouble() > .01 ||
+        app.hud.state()["playerBounds"].toObject().isEmpty() ||
+        hasAction(app.hud.hits, "player:toggle") || hasAction(app.hud.hits, "player:prev") ||
+        hasAction(app.hud.hits, "player:next") || hasAction(app.hud.hits, "player:lyrics-follow")) {
+        qCritical() << "Compact pointer fixture failed to hide lyrics controls";
+        return false;
+    }
+    app.pointer("pointerdown", point.x(), point.y());
+    app.pointer("pointerup", point.x(), point.y());
+    if (!app.hud.lyricsControlsVisible) {
+        qCritical() << "Compact lyrics click did not reveal hidden controls";
+        return false;
+    }
+    app.hud.draw(frame, width, 101.5);
+    const double revealedOpacity = app.hud.state()["lyricsControlsOpacity"].toDouble();
+    const auto revealedPlayerBounds = app.hud.state()["playerBounds"].toObject();
+    if (revealedOpacity <= 0. || revealedPlayerBounds != visiblePlayerBounds ||
+        getHit(app.hud.hits, "player:toggle").isEmpty() ||
+        getHit(app.hud.hits, "player:prev").isEmpty() ||
+        getHit(app.hud.hits, "player:next").isEmpty()) {
+        qCritical() << "Compact lyrics controls stayed hidden or lost player hits after a pointer click";
+        return false;
+    }
+    app.hud.action(getHit(app.hud.hits, "player:toggle")["action"].toString());
+    app.hud.draw(frame, width, 101.6);
+    if (!app.hud.lyricsMode || !app.hud.lyricsControlsVisible) {
+        qCritical() << "Visible lyrics player control action left the lyrics page";
+        return false;
+    }
+    hideControls(102);
+    point = freePoint(app.hud, width);
+    if (point.isNull()) {
+        return false;
+    }
+    app.pointer("pointerdown", point.x(), point.y());
+    app.pointer("pointermove", point.x() + 6., point.y());
+    app.pointer("pointerup", point.x() + 6., point.y());
+    if (!app.hud.lyricsControlsVisible) {
+        qCritical() << "Six-pixel compact lyric click did not reveal controls";
+        return false;
+    }
+    app.hud.draw(frame, width, 102.5);
+    if (app.hud.state()["lyricsControlsOpacity"].toDouble() <= 0. ||
+        getHit(app.hud.hits, "player:toggle").isEmpty()) {
+        qCritical() << "Compact lyrics controls remained hidden after a six-pixel click";
+        return false;
+    }
+    hideControls(103);
+    point = freePoint(app.hud, width);
+    if (point.isNull()) {
+        return false;
+    }
+    app.pointer("pointerdown", point.x(), point.y());
+    app.pointer("pointermove", point.x() + 7., point.y());
+    app.pointer("pointerup", point.x() + 7., point.y());
+    if (app.hud.lyricsControlsVisible) {
+        qCritical() << "Seven-pixel compact lyric drag was treated as a click";
+        return false;
+    }
+    app.hud.draw(frame, width, 103.5);
+    if (app.hud.state()["lyricsControlsOpacity"].toDouble() > .01 ||
+        hasAction(app.hud.hits, "player:toggle")) {
+        qCritical() << "Seven-pixel compact lyric drag left controls visible";
+        return false;
+    }
+    app.pointer("pointerdown", point.x(), point.y());
+    app.pointer("pointercancel", point.x(), point.y());
+    if (app.hud.lyricsControlsVisible) {
+        qCritical() << "Compact lyric pointercancel revealed hidden controls";
+        return false;
+    }
+    app.pointer("pointerdown", point.x(), point.y());
+    app.pointer("pointerleave", point.x(), point.y());
+    if (app.hud.lyricsControlsVisible) {
+        qCritical() << "Compact lyric pointerleave revealed hidden controls";
+        return false;
+    }
+    hideControls(103.8);
+    app.hud.wheel(200, 400, -120, 1);
+    app.hud.draw(frame, width, 104.1);
+    if (!app.hud.lyricsControlsVisible ||
+        app.hud.state()["lyricsControlsOpacity"].toDouble() <= 0. ||
+        getHit(app.hud.hits, "player:toggle").isEmpty()) {
+        qCritical() << "Wheel did not reveal hidden compact lyrics controls";
+        return false;
+    }
+    hideControls(104.2);
+    app.hud.action("mobile:lyrics-reveal");
+    app.hud.draw(frame, width, 104.4);
+    if (!app.hud.lyricsControlsVisible ||
+        app.hud.state()["lyricsControlsOpacity"].toDouble() <= 0. ||
+        getHit(app.hud.hits, "player:toggle").isEmpty()) {
+        qCritical() << "Compact lyrics reveal action did not show controls";
+        return false;
+    }
+    hideControls(104.6);
+    app.hud.openModal("player");
+    app.hud.draw(frame, width, 105);
+    if (app.hud.modal.isEmpty()) {
+        qCritical() << "Compact lyric modal fixture did not open";
+        return false;
+    }
+    point = freePoint(app.hud, width);
+    if (point.isNull()) {
+        return false;
+    }
+    app.pointer("pointerdown", point.x(), point.y());
+    app.pointer("pointerup", point.x(), point.y());
+    app.hud.action("mobile:lyrics-reveal");
+    if (app.hud.lyricsControlsVisible) {
+        qCritical() << "Compact lyric click revealed controls while a modal was open";
+        return false;
+    }
+    return true;
+}
+
 bool checkResponsiveHud(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     ResponsiveHudLayout policy;
     for (const double aspect : {.54, .99, 1., 1.01, .999, 1.}) {
@@ -12088,6 +12273,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     // #149 播放條控件排布（幾何檢查不需要音樂來源外掛）。
     ok &= record("player bar", checkPlayerBar(glyphs));
     ok &= record("player bar control layout", checkPlayerBarControlLayout(glyphs));
+    ok &= record("lyrics pointer reveal", checkLyricsPointerReveal(root, glyphs, content));
 
     QStringList providers;
     for (const auto &id : ProviderRegistry::instance().ids()) {
