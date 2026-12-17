@@ -1,3 +1,4 @@
+#include "PluginPackage.h"
 #include "ResponsiveHudLayout.h"
 #include "GlassPlayerBar.h"
 #include "MusicData.h"
@@ -361,7 +362,7 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
     }();
     const bool cachedHit = current && !model.local && s["playerCachedPlayback"].toBool();
     const auto qualityDisplay =
-        cachedHit && !quality.isEmpty() ? quality + QStringLiteral(" · 本地") : quality;
+        cachedHit && !quality.isEmpty() ? quality + QStringLiteral(" · 本地缓存") : quality;
     const bool canOpenQuality = !model.local && !qualityDisplay.isEmpty();
     const auto liked = s["selectedSongLiked"];
     const double body = top + layout.bodyOffset;
@@ -553,7 +554,7 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
             c.rightText(remainingText, 373., timeY, 11., "demibold", timeColor);
             if (!qualityDisplay.isEmpty()) {
                 const double badgeW =
-                    std::clamp(c.measure(qualityDisplay, 9.5, "demibold") + 16., 40., 136.);
+                    std::clamp(c.measure(qualityDisplay, 9.5, "demibold") + 16., 40., 168.);
                 const QRectF badgeRect(196.5 - badgeW / 2., timeY - 2., badgeW, 18.);
                 QJsonArray badgeBg = playedColor;
                 badgeBg[3] = .15;
@@ -634,19 +635,14 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         auto divider = c.ink;
         divider[3] = .25;
         c.fill({20, utilityTop - 10, 353, .6}, divider);
-        constexpr double columnWidth = 353. / 5.;
-        const auto utility = [&](int index, const QString &title, const QString &accessibilityLabel,
-                                 const QString &route, bool available, const QJsonArray &color) {
-            const double x = 20. + index * columnWidth;
-            const double centerX = x + columnWidth / 2.;
-            c.centered(title, centerX, utilityTop + 22., 14., "demibold", color);
-            if (available) {
-                c.hit({x, utilityTop, columnWidth, 44}, route, accessibilityLabel);
-            }
+        struct UtilityAction {
+            QString title;
+            QString label;
+            QString route;
+            bool available;
+            QJsonArray color;
         };
         const bool commentsAvailable = s["commentsAvailable"].toBool();
-        utility(0, "歌词", "歌词", "player:lyrics", current, lyricProgress > .01 ? c.amber : utilityInk);
-        utility(1, "评论", "评论", "music:comments", commentsAvailable, utilityInk);
         QString modeTitle = "顺序";
         QString modeLabel = "顺序播放";
         if (m_player.mode == "shuffle") {
@@ -659,9 +655,24 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
             modeTitle = "单曲";
             modeLabel = "单曲循环";
         }
-        utility(2, modeTitle, modeLabel, "player:mode", true, m_player.mode == "off" ? utilityInk : c.amber);
-        utility(3, "队列", "播放队列", "player:open", true, utilityInk);
-        utility(4, "更多", "更多操作", "mobile:song-options", true, utilityInk);
+        QVector<UtilityAction> utilities;
+        utilities.append({"歌词", "歌词", "player:lyrics", current, lyricProgress > .01 ? c.amber : utilityInk});
+        if (commentsAvailable) {
+            utilities.append({"评论", "评论", "music:comments", true, utilityInk});
+        }
+        utilities.append({modeTitle, modeLabel, "player:mode", true, m_player.mode == "off" ? utilityInk : c.amber});
+        utilities.append({"队列", "播放队列", "player:open", true, utilityInk});
+        utilities.append({"更多", "更多操作", "mobile:song-options", true, utilityInk});
+        const double columnWidth = 353. / double(utilities.size());
+        for (int index = 0; index < utilities.size(); ++index) {
+            const auto &item = utilities.at(index);
+            const double x = 20. + index * columnWidth;
+            const double centerX = x + columnWidth / 2.;
+            c.centered(item.title, centerX, utilityTop + 22., 14., "demibold", item.color);
+            if (item.available) {
+                c.hit({x, utilityTop, columnWidth, 44}, item.route, item.label);
+            }
+        }
         c.restore();
     }
     return resultBottom;
@@ -1280,7 +1291,7 @@ double ResponsiveHudLayout::pluginsPage(ResponsiveHudCanvas &c, const QJsonObjec
         if (busy) {
             c.fill({20, y, 353, 78}, c.raised);
         }
-        c.text(value["name"].toString(id), 20, y + 10, 14, 225, "demibold");
+        c.text(PluginPackage::badge(value) + value["name"].toString(id), 20, y + 10, 14, 225, "demibold");
         auto meta = id;
         if (!version.isEmpty()) {
             meta += " / 市场版本 " + version;
@@ -1319,7 +1330,7 @@ double ResponsiveHudLayout::pluginsPage(ResponsiveHudCanvas &c, const QJsonObjec
         const auto id = entry["id"].toString();
         const bool enabled = entry["enabled"].toBool();
         const bool userInstalled = entry["userInstalled"].toBool();
-        c.text(entry["name"].toString(id), 20, y + 10, 14, 250, "demibold");
+        c.text(PluginPackage::badge(entry) + entry["name"].toString(id), 20, y + 10, 14, 250, "demibold");
         const auto state = enabled                                              ? QStringLiteral("已启用")
                            : entry["compatibilityProblem"].toString().isEmpty() ? QStringLiteral("已禁用")
                                                                                 : QStringLiteral("暂停加载");
@@ -1359,16 +1370,23 @@ double ResponsiveHudLayout::pluginInstallPage(ResponsiveHudCanvas &c, const QJso
     } else {
         c.roundedImage(preview["icon"].toString(), artwork, 8);
     }
-    c.text(name, 88, y + 6, 20, 285, "demibold");
+    c.text(PluginPackage::badge(preview) + name, 88, y + 6, 20, 285, "demibold");
     c.text(id, 88, y + 36, 10, 285, "regular", c.muted);
     y += 77;
     for (const auto &line : s["pluginInstallLines"].toArray()) {
         y = c.paragraph(line.toString(), 20, y, 13, 353, c.ink, "regular", 4) + 13;
     }
-    const auto label =
-        preview["willEnable"].toBool() ? QStringLiteral("确认安装并启用") : QStringLiteral("确认安装");
-    c.button({20, y + 6, 172, 44}, label, "plugin:confirm-install", true);
-    c.button({201, y + 6, 172, 44}, "取消", "close-modal");
+    const bool official = preview["official"].toBool();
+    const auto label = !official                          ? QStringLiteral("我了解风险，继续安装")
+                       : preview["willEnable"].toBool() ? QStringLiteral("确认安装并启用")
+                                                        : QStringLiteral("确认安装");
+    if (official) {
+        c.button({20, y + 6, 172, 44}, label, "plugin:confirm-install", true);
+        c.button({201, y + 6, 172, 44}, "取消", "close-modal");
+    } else {
+        c.button({20, y + 6, 208, 44}, label, "plugin:confirm-install", true);
+        c.button({237, y + 6, 136, 44}, "取消", "close-modal");
+    }
     return y + m_scroll + 70;
 }
 
@@ -1387,7 +1405,7 @@ double ResponsiveHudLayout::pluginDetailPage(ResponsiveHudCanvas &c, const QJson
     const bool enabled = detail["enabled"].toBool();
     const bool userInstalled = detail["userInstalled"].toBool();
     const auto name = detail["display"].toObject()["name"].toString(detail["name"].toString(id));
-    y = c.paragraph(name, 20, y, 22, 353, {}, "demibold", 2, 1.2) + 8;
+    y = c.paragraph(PluginPackage::badge(detail) + name, 20, y, 22, 353, {}, "demibold", 2, 1.2) + 8;
     c.text(id + " / " + detail["version"].toString(), 20, y, 10, 353, "regular", muted);
     y += 24;
     c.fill({20, y, 353, 1}, c.ink);
@@ -1532,7 +1550,21 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
             cover(c, value["image"].toString(), {x, top, 169, 169});
             c.text(value["title"].toString(), x, top + 179, 13, 104, "demibold");
             c.text(value["artist"].toString(), x, top + 201, 10, 169, "regular", c.muted);
-            c.hit({x, top, 169, 217}, entry["action"].toString(), value["title"].toString());
+            const auto toggle = entry["visibilityAction"].toString();
+            const bool hidden = entry["hidden"].toBool();
+            if (!toggle.isEmpty()) {
+                c.button({x + 103, top + 5, 61, 40}, hidden ? "恢复" : "隐藏", toggle);
+            }
+            if (hidden) {
+                c.text("已隐藏", x + 114, top + 180, 10, 55, "demibold", c.amber);
+                continue;
+            }
+            if (toggle.isEmpty()) {
+                c.hit({x, top, 169, 217}, entry["action"].toString(), value["title"].toString());
+            } else {
+                c.hit({x, top + 45, 169, 172}, entry["action"].toString(), value["title"].toString());
+                c.hit({x, top, 103, 45}, entry["action"].toString(), value["title"].toString());
+            }
             if (value["kind"] == "playlist") {
                 c.text("▶ 全部", x + 114, top + 180, 9, 55);
                 c.hit({x + 110, top + 169, 59, 44}, collectionPlayRoute(value), "播放全部");

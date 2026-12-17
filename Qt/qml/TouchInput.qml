@@ -195,30 +195,6 @@ Item {
         onCanceled: track = null
     }
 
-    // 场景和列表各自接收从本区域开始的拖动，跨区后不切换手势所有者。
-    Item {
-        visible: root.stage.compactLayout && root.backend.state.mode === "archive" && !root.backend.state.modal &&
-            !root.backend.state.viewer && !root.backend.state.lyricsMode && !root.backend.state.commentsMode &&
-            !root.backend.state.archiveColumnsActive
-        width: root.stage.width
-        height: (root.backend.state.archiveListY || 0) * root.stage.stageScale
-
-        DragHandler {
-            target: null
-            acceptedDevices: PointerDevice.TouchScreen
-            xAxis.enabled: false
-            property real previousY: 0
-            onActiveChanged: previousY = 0
-            onTranslationChanged: {
-                if (active) {
-                    const delta = translation.y - previousY;
-                    previousY = translation.y;
-                    root.backend.wheelInput(centroid.scenePressPosition.x / root.stage.stageScale, centroid.scenePressPosition.y / root.stage.stageScale, root.stage.compactLayout ? delta : delta / root.stage.stageScale, 0);
-                }
-            }
-        }
-    }
-
     // 在稳定的输入面上区分点击与拖动，内容重绘时仍保留原来的手势目标。
     MouseArea {
         id: compactScrollInput
@@ -255,6 +231,7 @@ Item {
         property string scrollGroup: ""
         property string pressedAction: ""
         property string hoverAction: ""
+        property bool outsideTolerance: false
 
         function actionAt(mouseX, mouseY) {
             const stageX = (x + mouseX) / root.stage.stageScale;
@@ -270,7 +247,7 @@ Item {
             return "";
         }
 
-        function finishGesture(released) {
+        function finishGesture(released, mouseX, mouseY) {
             if (!gestureActive) {
                 return;
             }
@@ -285,6 +262,10 @@ Item {
             }
             if (axisLock === "" && action !== "") {
                 root.backend.action(action);
+            } else if (axisLock === "" && action === "" && !outsideTolerance &&
+                       Math.hypot(mouseX - originX, mouseY - originY) <= 6 &&
+                       root.backend.state.lyricsMode && !root.backend.state.modal) {
+                root.backend.action("mobile:lyrics-reveal");
             } else if (axisLock !== "" && Date.now() - lastMoveMs <= 90) {
                 root.backend.flickCompactScroll(velocity, axisLock === "x" ? scrollGroup : "");
             }
@@ -302,6 +283,7 @@ Item {
             velocity = 0;
             lastMoveMs = Date.now();
             axisLock = "";
+            outsideTolerance = false;
             scrollGroup = discover ? root.discoverGroupAt((x + mouse.x) / root.stage.stageScale,
                 (y + mouse.y) / root.stage.stageScale) : "";
             pressedAction = stoppedFlick ? "" : actionAt(mouse.x, mouse.y);
@@ -319,6 +301,9 @@ Item {
             if (axisLock === "") {
                 const dx = Math.abs(mouse.x - originX);
                 const dy = Math.abs(mouse.y - originY);
+                if (dx > 6 || dy > 6) {
+                    outsideTolerance = true;
+                }
                 if (dx > 6) {
                     pressedAction = "";
                 }
@@ -344,7 +329,7 @@ Item {
             root.backend.dragCompactScroll(distance, horizontal ? scrollGroup : "");
         }
 
-        onReleased: finishGesture(visible)
+        onReleased: function (mouse) { finishGesture(visible, mouse.x, mouse.y); }
         onCanceled: finishGesture(false)
         onExited: hoverAction = ""
         onGestureScopeChanged: finishGesture(false)
@@ -407,6 +392,8 @@ Item {
                 root.backend.action(root.backend.state.commentsMode ? "mobile:comments-release" : "mobile:lyrics-release");
             } else if (tapAction) {
                 root.backend.action(tapAction);
+            } else if (root.backend.state.lyricsMode) {
+                root.backend.action("mobile:lyrics-reveal");
             }
         }
         onCanceled: {

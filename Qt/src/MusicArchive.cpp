@@ -1645,6 +1645,36 @@ bool MusicLibrary::openArchiveCollection(QJsonObject item, bool play, bool fromD
     return openArchiveCollectionColumn(std::move(item), play, fromDiscovery ? DiscoverKey : QString{});
 }
 
+/** 在档案视图中切换到指定来源列并定位到目标曲目，避免退出档案后被旧场景选中槽位覆盖。 */
+bool MusicLibrary::openArchiveSourceTrack(int lane, const QJsonObject &item, bool open) {
+    if (!m_archiveInitialized || item["kind"] != "song" || item["id"].toString().isEmpty()) {
+        return false;
+    }
+    const auto key = QStringLiteral("archive:source:%1").arg(lane);
+    if (!m_archiveEntries.contains(key)) {
+        return false;
+    }
+    activateArchiveColumn(key, false, open);
+    if (!directory) {
+        return false;
+    }
+    int target = archiveTrackPosition(directory->orderedSongs(), item);
+    if (target < 0) {
+        refreshArchive();
+        if (!directory) {
+            return false;
+        }
+        target = archiveTrackPosition(directory->orderedSongs(), item);
+        if (target < 0) {
+            return false;
+        }
+    }
+    if (open && archiveOverviewActive) {
+        archiveOverviewActive = false;
+    }
+    return selectArchiveTrack(target, open ? TrackAction::Details : TrackAction::Preview, false, true);
+}
+
 bool MusicLibrary::openSearchCollection(QJsonObject item) {
     if (item["kind"] != "album" && item["kind"] != "playlist") {
         return false;
@@ -1653,7 +1683,8 @@ bool MusicLibrary::openSearchCollection(QJsonObject item) {
 }
 
 bool MusicLibrary::openSearchPlaylistTrack(const QJsonObject &song, const QString &playlistId) {
-    if (song["kind"] != "song" || song["provider"].toString(provider) != provider || playlistId.isEmpty()) {
+    if (song["kind"] != "song" || song["provider"].toString(provider) != provider || playlistId.isEmpty() ||
+        isHiddenPlaylist(QJsonObject{{"kind", "playlist"}, {"id", playlistId}})) {
         return false;
     }
     const auto key = archiveItemKey({{"kind", "playlist"}, {"id", playlistId}});
@@ -1666,7 +1697,7 @@ bool MusicLibrary::openSearchPlaylistTrack(const QJsonObject &song, const QStrin
 
 bool MusicLibrary::openArchiveCollectionColumn(QJsonObject item, bool play, const QString &temporaryKey,
                                                const QJsonObject &previewSong) {
-    if (!collectionItem(item)) {
+    if (!collectionItem(item) || isHiddenPlaylist(item)) {
         return false;
     }
     const auto key = archiveItemKey(item);
