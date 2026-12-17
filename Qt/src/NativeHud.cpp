@@ -527,7 +527,7 @@ QJsonObject NativeHud::sourceState() const {
             {"x", value->x()}, {"y", value->y()}, {"width", value->width()}, {"height", value->height()}};
     };
     auto inputX = bounds.x() + 53;
-    auto inputY = bounds.y() + 180;
+    auto inputY = bounds.y() + (modal == "saved" ? 178 : 180);
     auto inputWidth = bounds.width() - 106 - libraryToolbarActionWidth();
     auto inputHeight = 54.0;
     const bool spotlight = spotlightSearchOpen();
@@ -1411,7 +1411,9 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
                 value["kind"] == "group"
                     ? "music:expand:" + QString::fromUtf8(QUrl::toPercentEncoding(value["key"].toString()))
                     : "music:result:" + QString::number(lane) + ":" + QString::number(row.index);
-            entries.append(QJsonObject{{"index", index}, {"value", value}, {"action", route}});
+            entries.append(QJsonObject{{"index", index}, {"value", value}, {"action", route},
+                                       {"visibilityAction", playlistVisibilityAction(row, lane)},
+                                       {"hidden", row.index < 0 && value["kind"] == "playlist"}});
         }
         mobile["resultRows"] = entries;
     }

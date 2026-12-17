@@ -218,6 +218,7 @@ class NativeHud : public QObject {
         return m_dragAction;
     }
     QVector<Row> rows(int lane);
+    static QString playlistVisibilityAction(const Row &row, int lane);
     QRectF modalBounds(double width) const;
     QRectF modalInputBounds() const {
         return shortcutSettingsVisible() && !m_shortcutSettingsBounds.isEmpty()
@@ -466,6 +467,7 @@ class NativeHud : public QObject {
     QJsonArray searchTags() const;
     bool playSearchResult(const QJsonObject &selected, bool play);
     void finishSearchPlay();
+    int m_savedLoadedCount = 0;
     int m_savedAutoFillSize = -1;
     std::optional<Page> m_page;
     QString m_trackListScope;
@@ -774,8 +776,7 @@ class NativeHud : public QObject {
     void cycleSearchTag(bool backwards);
     void searchToolbar(double x, double y, double width);
     void searchResultList(double x, double y, double width);
-    void resultListRow(const Row &entry, double x, double y, double width, const QString &query, int lane,
-                       const QString &coverKey = {});
+    void resultListRow(const Row &entry, double x, double y, double width, const QString &query);
     double searchTitle(const QString &title, const QString &query, double x, double y, double size,
                        double width, const QString &weight = "demibold", const QJsonArray &underline = {});
     void searchFooter(double x, double y, double width);
