@@ -1204,6 +1204,12 @@ if(APPLE)
 endif()
 
 add_test(NAME qt_offline COMMAND RhineMusicDatabase --self-test)
+if(NOT IOS)
+    target_sources(RhineMusicDatabase PRIVATE Qt/tests/LoginInputChecks.cpp)
+    add_test(NAME qt_login_input_regression COMMAND RhineMusicDatabase --self-test --login-input)
+    set_tests_properties(qt_login_input_regression PROPERTIES ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;RHINE_RESOURCES=${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
+endif()
 set(RHINE_OFFLINE_QPA offscreen)
 if(APPLE)
     # AVFoundation 的状态和跳转回调依赖 Cocoa 主事件循环。

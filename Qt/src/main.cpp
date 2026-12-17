@@ -478,6 +478,17 @@ static void triggerSentryRenderCrashTest(RhineSentry::RenderTelemetryState state
 #endif
 #endif
 
+#if !RHINE_MOBILE
+bool runLoginInputChecks(const QString &root);
+#endif
+
+static void registerNativeTypes() {
+    qmlRegisterType<RhiScene>("Rhine.Native", 1, 0, "RhiScene");
+    qmlRegisterType<Hud>("Rhine.Native", 1, 0, "Hud");
+    qmlRegisterType<LyricsBackdrop>("Rhine.Native", 1, 0, "LyricsBackdrop");
+    qmlRegisterUncreatableType<Engine>("Rhine.Native", 1, 0, "Engine", "Provided by application");
+}
+
 /**
  * 建立应用身份、Qt 引擎和原生窗口。
  * 离线测试与正式播放沿用同一入口，资源只从独立应用读取。
@@ -858,6 +869,14 @@ int main(int argc, char **argv) {
 #endif
     if (test) {
 #if !RHINE_MOBILE
+        if (args.contains("--login-input")) {
+            QTemporaryDir storage;
+            if (!storage.isValid() || !AppStorage::initializePortable(storage.path()).isEmpty()) {
+                return 1;
+            }
+            registerNativeTypes();
+            return runLoginInputChecks(root) ? 0 : 1;
+        }
 #ifdef Q_OS_MACOS
         if (QGuiApplication::platformName() == "cocoa") {
             // 无窗口的测试控制器不能占据第二个 Dock 身份或参与被测的调度组。
@@ -1013,10 +1032,7 @@ int main(int argc, char **argv) {
         });
     // 声明顺序决定析构顺序：QML 引擎必须晚于业务引擎，才能先销毁 QML 对象。
     QQmlApplicationEngine engine;
-    qmlRegisterType<RhiScene>("Rhine.Native", 1, 0, "RhiScene");
-    qmlRegisterType<Hud>("Rhine.Native", 1, 0, "Hud");
-    qmlRegisterType<LyricsBackdrop>("Rhine.Native", 1, 0, "LyricsBackdrop");
-    qmlRegisterUncreatableType<Engine>("Rhine.Native", 1, 0, "Engine", "Provided by application");
+    registerNativeTypes();
     // 无边框
     if (qEnvironmentVariableIntValue("RHINE_FRAMELESS_PREVIEW") == 1) {
         engine.setInitialProperties({{"windowsFrameless", true}});

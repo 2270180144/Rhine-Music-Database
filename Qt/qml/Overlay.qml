@@ -48,7 +48,7 @@ Item {
     readonly property bool compactGlass: compactLayout && rhine.state.dark === true && rhine.state.glassCase === true
     readonly property bool glassPage: (width > height || rhine.state.spotlightSearch === true) && rhine.state.glassPage === true
     readonly property real textScale: rhine.state.textScale || 1
-    readonly property bool phoneLogin: rhine.state.modal === "login" && rhine.state.loginMethod === "phone"
+    readonly property bool phoneLogin: rhine.state.phoneLogin === true
     // 背景和原生按钮共用快捷键层。手机号表单可输入时，离屏宿主可以从该层补回焦点。
     readonly property bool phoneLoginNeedsFocus: phoneLogin && accountField.visible && !accountField.readOnly &&
         !accountField.activeFocus && !captchaField.activeFocus

@@ -360,7 +360,7 @@ QList<QRectF> pageInputRegions(const QJsonObject &state, const QRectF &bounds) {
         add({x + left, state["inputY"].toDouble(302.) + (playlistSearch ? 0. : offset) + top, width - left,
              state["inputHeight"].toDouble(54.) - top});
     }
-    const bool phoneLogin = modal == "login" && state["loginMethod"] == "phone";
+    const bool phoneLogin = state["phoneLogin"].toBool();
     if (phoneLogin || modal == "playlist-form") {
         const double accountTop = 430. + offset;
         const double buttonWidth = 170.;

@@ -801,7 +801,7 @@ void NativeHud::openHiddenVideo() {
 }
 
 void NativeHud::form(QJsonObject fields) {
-    if (modal == "login" && m_music->loginMethod == "phone" && fields["account"].isString() &&
+    if (modal == "login" && m_music->isSmsLogin() && fields["account"].isString() &&
         fields["captcha"].isString() && fields["account"].toString().size() <= 100 &&
         fields["captcha"].toString().size() <= 8) {
         m_music->captchaLogin(fields["account"].toString(), fields["captcha"].toString());

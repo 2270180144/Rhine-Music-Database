@@ -403,31 +403,38 @@ void NativeHud::loginPanel(double x, double y, double width) {
         }
     }
     const auto variants = registry.variants(music.provider);
-    if (!variants.isEmpty()) {
-        for (int index = 0; index < variants.size(); ++index) {
-            const auto variant = variants.at(index).toObject()["id"].toString();
-            if (variant.isEmpty()) {
-                continue;
-            }
-            const auto label = variants.at(index).toObject()["label"].toString(
-                registry.nameForVariant(music.provider, variant));
-            button((music.providerVariant == variant ? "✓ " : "") + label, x + 53 + index * 190, y + 207,
-                   180, 35, "music:variant:" + variant, 13);
+    int variantColumn = 0;
+    for (int index = 0; index < variants.size(); ++index) {
+        const auto variant = variants.at(index).toObject()["id"].toString();
+        if (variant.isEmpty()) {
+            continue;
         }
-        methods.clear();
+        const auto label = variants.at(index).toObject()["label"].toString(
+            registry.nameForVariant(music.provider, variant));
+        button((music.providerVariant == variant ? "✓ " : "") + label, x + 53 + variantColumn * 190, y + 207,
+               180, 35, "music:variant:" + variant, 13);
+        ++variantColumn;
     }
+    const bool hasVariants = variantColumn > 0;
+    const bool stackedRows = hasVariants && !methods.isEmpty();
+    const double methodsY = hasVariants ? y + 252 : y + 207;
     for (int index = 0; index < methods.size(); ++index) {
         const auto method = methods.at(index)["id"].toString();
         const auto label = methods.at(index)["label"].toString(method);
-        button(label, x + 53 + index * 145, y + 207, 140, 35, "music:login-method:" + method, 13);
+        button(label, x + 53 + index * 145, methodsY, 140, 35, "music:login-method:" + method, 13);
     }
-    if (QStringList{"qr", "wechat"}.contains(music.loginMethod)) {
-        image(music.qr, x + width / 2 - 120, y + 260, 240, 240);
+    const auto methodDescriptor = registry.loginMethod(music.provider, music.loginMethod);
+    const auto type = methodDescriptor["type"].toString();
+    if (type == "qr" || (type.isEmpty() && (music.loginMethod == "qr" || music.loginMethod == "wechat"))) {
+        const double qrSize = stackedRows ? 220. : 240.;
+        const double qrY = stackedRows ? y + 298. : y + 260.;
+        const double noticeY = stackedRows ? y + 528. : y + 520.;
+        image(music.qr, x + width / 2 - qrSize / 2., qrY, qrSize, qrSize);
         const auto notice = ProviderRegistry::instance().text(music.provider, "deviceNotice");
         if (!notice.isEmpty()) {
             const auto lines = m_glyphs->wrap(notice, width - 106, 13);
             for (int index = 0; index < lines.size(); ++index) {
-                text(lines.at(index), x + 53, y + 520 + index * 18, 13);
+                text(lines.at(index), x + 53, noticeY + index * 18, 13);
             }
         }
         if (music.canRegenerateLogin()) {
@@ -444,7 +451,7 @@ void NativeHud::loginPanel(double x, double y, double width) {
             m_contentSink->field("captcha", "短信验证码");
             m_contentSink->field("submit", "登录");
         }
-        text("手机号码（中国大陆）", x + 53, y + 278, 14);
+        text("手机号码（中国大陆）", x + 53, stackedRows ? y + 292 : y + 278, 14);
         text("短信验证码", x + 53, y + 391, 14);
         text("按 ENTER 登录", x + 53, y + 532, 12);
     }
