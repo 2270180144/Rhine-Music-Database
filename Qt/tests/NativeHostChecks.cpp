@@ -8,6 +8,8 @@
 #include "PluginTestPackage.h"
 #include "ProviderRegistry.h"
 #include "PoolTaskGuard.h"
+#include "render/CoverPrepBudget.h"
+#include "render/SceneTaskRecovery.h"
 #include "NativeScene.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -365,6 +367,73 @@ private:
     std::atomic<int> &m_executed;
 };
 
+bool checkSceneTaskRecovery() {
+    using namespace RhineRendering;
+    RhineRender::CoverPrepBudget budget(CoverMailbox::Capacity);
+    CoverMailbox mailbox;
+    QObject receiver;
+    mailbox.completionReceiver = &receiver;
+    std::atomic<int> notifications{0};
+    QThreadPool pool;
+    for (int i = 1; i <= CoverMailbox::Capacity; ++i) {
+        if (!budget.acquire(i).acquired) {
+            return false;
+        }
+        pool.start([&, i] {
+            CoverPrepareResult result;
+            result.serial = i;
+            result.revision = 100 + i;
+            mailbox.complete(std::move(result), [](CoverPrepareResult &output) {
+                output.baseSize = 1;
+                output.bytes = 4;
+                output.levelBytes.append(4);
+                output.pixels.resize(4);
+                if (output.serial == 1) {
+                    throw std::bad_alloc();
+                }
+            }, [&](QObject *) {
+                if (++notifications == 1) {
+                    throw std::bad_alloc();
+                }
+            });
+        });
+    }
+    pool.waitForDone();
+    CoverMailbox::Batch batch;
+    const int count = mailbox.take(batch);
+    bool ok = count == CoverMailbox::Capacity && notifications == count + 1;
+    for (int i = 0; i < count; ++i) {
+        const auto &result = batch[i];
+        ok &= budget.release(result.serial);
+        ok &= result.revision == 100 + qint64(result.serial);
+        ok &= result.serial == 1 ? !result.valid() && result.pixels.isEmpty() : result.valid();
+    }
+    ok &= mailbox.take(batch) == 0 && budget.inflight() == 0;
+    ok &= budget.acquire(99).acquired;
+    CoverPrepareResult next;
+    next.serial = 99;
+    mailbox.complete(std::move(next), [](CoverPrepareResult &) {}, [](QObject *) { throw 42; });
+    ok &= mailbox.take(batch) == 1 && budget.release(batch[0].serial);
+
+    std::atomic<int> attempts{0};
+    auto rasterize = [&]() -> QImage {
+        if (++attempts == 1) {
+            throw std::bad_alloc();
+        }
+        return QImage(1, 1, QImage::Format_RGBA8888);
+    };
+    ArchiveDigitsCache cache;
+    const auto now = ArchiveDigitsCache::Clock::now();
+    const auto later = now + std::chrono::seconds(2);
+    bool pending = false;
+    ok &= cache.get(rasterize, true, pending, now).isNull() && !pending;
+    ok &= cache.get(rasterize, false, pending, now).isNull() && !pending && attempts == 1;
+    ok &= !cache.get(rasterize, true, pending, later).isNull() && !pending;
+    ok &= !cache.get(rasterize, false, pending, later).isNull() && !pending && attempts == 2;
+    qInfo() << "Scene task recovery checks:" << (ok ? "passed" : "FAILED");
+    return ok;
+}
+
 bool checkPoolTaskGuard() {
     bool ok = true;
     std::atomic<int> calls{0};
@@ -486,6 +555,7 @@ bool runNativeHostChecks(const QString &root) {
     bool ok = checkMarketReleaseCompatibility();
     ok &= checkIssue154CameraSettlement(root);
     ok &= checkPoolTaskGuard();
+    ok &= checkSceneTaskRecovery();
     // descriptor 在桥启动前加载；core-only 时仍保留 siren/local。
     const auto &registry = ProviderRegistry::instance();
     ok &= registry.contains("siren") && registry.contains("local");
