@@ -7,6 +7,7 @@
 #include "PluginMarketSource.h"
 #include "PluginTestPackage.h"
 #include "ProviderRegistry.h"
+#include "NativeScene.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -204,6 +205,133 @@ bool checkLocalPluginPackage(Host &host) {
     return ok;
 }
 
+/** 相机目标失效/阈值/缩小动画与详情收敛判据：防止旋转后相机因 m_changed 提前休眠而停在半途。 */
+bool checkIssue154CameraSettlement(const QString &root) {
+    bool ok = true;
+    NativeScene fresh(root);
+    if (!fresh.ready()) {
+        qCritical() << "Issue 154 scene assets unavailable" << root;
+        return false;
+    }
+    if (fresh.cameraSettled()) {
+        qCritical() << "Issue 154 cameraSettled accepted a scene without a camera target";
+        ok = false;
+    }
+
+    NativeScene scene(root);
+    if (!scene.ready()) {
+        qCritical() << "Issue 154 scene assets unavailable" << root;
+        return false;
+    }
+    scene.resize(1920, 1080);
+    if (!scene.review("detail")) {
+        qCritical() << "Issue 154 detail review failed to initialize";
+        return false;
+    }
+    scene.setMode("detail");
+    double time = 2.101;
+    QJsonObject settled;
+    bool settledState = false;
+    int steps = 0;
+    while (steps < 600 && !settledState) {
+        time += 1.0 / 60.0;
+        settled = scene.sample(time);
+        settledState = scene.cameraSettled() && scene.detailSettled() && !scene.changed();
+        ++steps;
+    }
+    if (!settledState) {
+        qCritical() << "Issue 154 detail scene never settled"
+                    << "cameraSettled" << scene.cameraSettled() << "detailSettled"
+                    << scene.detailSettled() << "changed" << scene.changed() << "steps" << steps
+                    << "time" << time;
+        return false;
+    }
+    const auto settledStats = settled["stats"].toObject();
+    if (settled["mode"].toString() != "detail" || settled["detail"].toDouble() < 0.99 ||
+        settledStats["cameraPosition"].toArray().size() != 3 ||
+        settled["eye"].toArray().size() != 3) {
+        qCritical() << "Issue 154 settled detail frame is incomplete" << settled["mode"]
+                    << settled["detail"] << settledStats;
+        ok = false;
+    }
+    const auto repeat = scene.sample(time);
+    const auto repeatStats = repeat["stats"].toObject();
+    if (scene.changed() || repeat["eye"] != settled["eye"] ||
+        repeatStats["cameraPosition"] != settledStats["cameraPosition"] ||
+        repeatStats["fieldOfView"] != settledStats["fieldOfView"]) {
+        qCritical() << "Issue 154 settled frame did not remain stable" << scene.changed()
+                    << repeat["eye"] << repeatStats["cameraPosition"]
+                    << repeatStats["fieldOfView"];
+        ok = false;
+    }
+
+    // resize 清掉目标后，下一次 sample 设置的新目标相对当前相机有 5px/15px 构图差：
+    // 位置差 0.0054 < 0.01 判稳定，0.0163 > 0.01 仍未收敛，且 sample 必须继续报 changed。
+    scene.resize(1920, 1080);
+    if (scene.cameraSettled() || scene.detailSettled()) {
+        qCritical() << "Issue 154 resize kept a stale camera target valid"
+                    << scene.cameraSettled() << scene.detailSettled();
+        ok = false;
+    }
+    scene.sample(time);
+    if (!scene.cameraSettled() || !scene.detailSettled() || scene.changed()) {
+        qCritical() << "Issue 154 resize without a geometry change failed to recover"
+                    << scene.cameraSettled() << scene.detailSettled() << scene.changed();
+        ok = false;
+    }
+    scene.resize(1925, 1080);
+    scene.sample(time);
+    if (!scene.cameraSettled() || !scene.detailSettled() || scene.changed()) {
+        qCritical() << "Issue 154 5px resize exceeded the camera position tolerance"
+                    << scene.cameraSettled() << scene.detailSettled() << scene.changed();
+        ok = false;
+    }
+    scene.resize(1935, 1080);
+    scene.sample(time);
+    if (scene.cameraSettled() || scene.detailSettled() || !scene.changed()) {
+        qCritical() << "Issue 154 15px resize was accepted as settled"
+                    << scene.cameraSettled() << scene.detailSettled() << scene.changed();
+        ok = false;
+    }
+    time += 1.0 / 60.0;
+    scene.sample(time);
+    if (scene.cameraSettled() || scene.detailSettled() || !scene.changed()) {
+        qCritical() << "Issue 154 camera interrupted early while still outside tolerance"
+                    << scene.cameraSettled() << scene.detailSettled() << scene.changed();
+        ok = false;
+    }
+    settledState = false;
+    for (steps = 0; steps < 600 && !settledState; ++steps) {
+        time += 1.0 / 60.0;
+        settled = scene.sample(time);
+        settledState = scene.cameraSettled() && scene.detailSettled() && !scene.changed();
+    }
+    if (!settledState) {
+        qCritical() << "Issue 154 camera never returned to a sleepable state"
+                    << scene.cameraSettled() << scene.detailSettled() << scene.changed();
+        ok = false;
+    }
+    scene.resize(1955, 1080);
+    scene.sample(time);
+    if (scene.cameraSettled()) {
+        qCritical() << "Issue 154 reduced-motion target was unexpectedly settled";
+        ok = false;
+    }
+    scene.reduced(true);
+    if (!scene.cameraSettled()) {
+        qCritical() << "Issue 154 reduced-motion scene was not treated as camera-settled";
+        ok = false;
+    }
+    scene.reduced(false);
+    scene.review("detail");
+    if (scene.detailSettled()) {
+        qCritical() << "Issue 154 review() left detailSettled true";
+        ok = false;
+    }
+    qInfo() << "Issue 154 camera settlement checks:" << (ok ? "passed" : "FAILED");
+    return ok;
+}
+
 }
 
 /** 不创建脚本引擎，验证原生业务可直接使用缓存、账号代数、封面和官方播放边界。 */
@@ -216,6 +344,7 @@ bool runNativeHostChecks(const QString &root) {
     };
     int replies = 0;
     bool ok = checkMarketReleaseCompatibility();
+    ok &= checkIssue154CameraSettlement(root);
     // descriptor 在桥启动前加载；core-only 时仍保留 siren/local。
     const auto &registry = ProviderRegistry::instance();
     ok &= registry.contains("siren") && registry.contains("local");
