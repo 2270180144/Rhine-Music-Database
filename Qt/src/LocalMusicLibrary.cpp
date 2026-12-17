@@ -1,5 +1,6 @@
 #include "LocalMusicLibrary.h"
 #include "AppStorage.h"
+#include "PoolTaskGuard.h"
 #include <QCryptographicHash>
 #include <QBuffer>
 #include <QDateTime>
@@ -230,6 +231,7 @@ struct ScanResult {
     int reused = 0;
     int skipped = 0;
     QStringList unavailable;
+    bool failed = false;
 };
 /** 工作者只使用值快照；取消时不发布半成品，离线目录保留旧索引以便恢复。 */
 ScanResult scanRoots(const QJsonArray &roots, const QJsonArray &previous, const QString &storage,
@@ -400,6 +402,9 @@ void LocalMusicLibrary::scan(QJsonArray entries) {
     busy = true;
     status = QStringLiteral("正在扫描文件并读取标签与封面…");
     emit changed();
+    auto fallback = ScanResult{};
+    fallback.index = m_index;
+    fallback.failed = true;
     auto watcher = new QFutureWatcher<ScanResult>(this);
     connect(watcher, &QFutureWatcher<ScanResult>::finished, this, [this, watcher, generation] {
         const auto result = watcher->result();
@@ -408,7 +413,9 @@ void LocalMusicLibrary::scan(QJsonArray entries) {
             return;
         }
         busy = false;
-        if (!save(result.index)) {
+        if (result.failed) {
+            status = QStringLiteral("本地索引扫描失败，保留原索引，请检查磁盘空间与权限");
+        } else if (!save(result.index)) {
             status = QStringLiteral("本地索引保存失败，保留原索引，请检查磁盘空间与权限");
         } else {
             m_index = result.index;
@@ -423,7 +430,12 @@ void LocalMusicLibrary::scan(QJsonArray entries) {
         }
         emit changed();
     });
-    watcher->setFuture(QtConcurrent::run(scanRoots, entries, songs(), m_storage, m_cancel));
+    watcher->setFuture(QtConcurrent::run(
+        [entries, previous = songs(), storage = m_storage, cancel = m_cancel, fallback] {
+            return Rhine::runPoolTaskValue("local-music-scan", [&] {
+                return scanRoots(entries, previous, storage, cancel);
+            }, fallback);
+        }));
 }
 void LocalMusicLibrary::removeRoot(int index) {
     if (index < 0 || index >= roots().size()) {

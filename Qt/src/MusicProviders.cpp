@@ -2,6 +2,7 @@
 #include <QJsonDocument>
 #include <utility>
 #ifdef Q_OS_WIN
+#include "PoolTaskGuard.h"
 #include "WindowsBridgeProxy.h"
 #include <QFutureWatcher>
 #include <QtConcurrentRun>
@@ -172,7 +173,11 @@ void MusicProviders::resolveBridgeProxy(const QJsonObject &message) {
                          reply.insert("proxyRequestId", id);
                          plugins.runtime.write(QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n');
                      });
-    watcher->setFuture(
-        QtConcurrent::run(WindowsBridgeProxy::resolve, QUrl(message["url"].toString(), QUrl::StrictMode)));
+    const auto fallback = QJsonObject{{"error", QStringLiteral("proxy.resolve-failed")}};
+    watcher->setFuture(QtConcurrent::run(
+        [url = QUrl(message["url"].toString(), QUrl::StrictMode), fallback] {
+            return Rhine::runPoolTaskValue("system-proxy-resolve",
+                [&] { return WindowsBridgeProxy::resolve(url); }, fallback);
+        }));
 }
 #endif

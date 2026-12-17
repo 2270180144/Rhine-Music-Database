@@ -40,6 +40,7 @@
 #include "DiscLabelCache.h"
 #include "Engine.h"
 #include "Glyphs.h"
+#include "PoolTaskGuard.h"
 #include <QDateTime>
 #include <QFile>
 #include <QJsonDocument>
@@ -222,7 +223,17 @@ class CoverPrepareTask : public QRunnable {
         : m_box(std::move(box)), m_source(std::move(source)), m_size(coverSize), m_revision(revision),
           m_serial(serial), m_key(std::move(key)), m_requestFrame(requestFrame) {}
     void run() override {
-        auto result = prepare();
+        CoverPrepareResult result;
+        result.revision = m_revision;
+        result.serial = m_serial;
+        result.key = m_key;
+        result.requestFrame = m_requestFrame;
+        if (!Rhine::runPoolTask("cover-prepare", [&] { prepare(result); })) {
+            result.pixels.clear();
+            result.levelBytes.clear();
+            result.baseSize = 0;
+            result.bytes = 0;
+        }
         // 无论成败都入队一条：失败也要让渲染线程知道该改走同步路径，不能静默丢封面。
         QMutexLocker lock(&m_box->mutex);
         m_box->queue.enqueue(std::move(result));
@@ -232,19 +243,14 @@ class CoverPrepareTask : public QRunnable {
     }
 
   private:
-    CoverPrepareResult prepare() {
-        CoverPrepareResult result;
-        result.revision = m_revision;
-        result.serial = m_serial;
-        result.key = m_key;
-        result.requestFrame = m_requestFrame;
+    void prepare(CoverPrepareResult &result) {
         if (m_source.isNull() || m_size <= 0) {
-            return result;  // 无封面占位图要用 Glyphs，留给渲染线程同步画
+            return;  // 无封面占位图要用 Glyphs，留给渲染线程同步画
         }
         // 合成口径必须与同步路径逐像素一致，否则异步/同步两条路会画出不同的封面。
         QImage pixels(m_size, m_size, QImage::Format_RGBA8888_Premultiplied);
         if (pixels.isNull()) {
-            return result;
+            return;
         }
         pixels.fill(QColor::fromRgbF(.36, .45, .45));
         {
@@ -292,7 +298,6 @@ class CoverPrepareTask : public QRunnable {
         }
         result.baseSize = m_size;
         result.bytes = result.pixels.size();
-        return result;
     }
     std::shared_ptr<CoverMailbox> m_box;
     QImage m_source;
@@ -1172,15 +1177,23 @@ class Renderer {
                 return;
             }
             // 普通资料库即可预先栅格化数字。共享像素可跨 RHI 重建复用，渲染线程无需等待字形首次加载。
-            static const auto digits = QtConcurrent::run(ArchiveIndexDigits::rasterize);
+            static const auto digits = QtConcurrent::run([] {
+                return Rhine::runPoolTaskValue("archive-index-rasterize", [] {
+                    return ArchiveIndexDigits::rasterize();
+                }, QImage());
+            });
             archiveIndexPending = !items.isEmpty() && !referenceRender && !digits.isFinished();
             if (!digits.isFinished() && (items.isEmpty() || archiveIndexPending)) {
+                return;
+            }
+            const auto digitsImage = digits.result();
+            if (digitsImage.isNull()) {
                 return;
             }
             ensureArchiveHudPlane();
             archiveIndexAtlas = texture({ArchiveIndexDigits::Width, ArchiveIndexDigits::Height},
                                         QRhiTexture::RGBA8, QRhiTexture::MipMapped);
-            uploadMipped(archiveIndexAtlas, digits.result());
+            uploadMipped(archiveIndexAtlas, digitsImage);
         }
         archiveIndexCodes.reserve(items.size());
         archiveIndexDistances.reserve(items.size());

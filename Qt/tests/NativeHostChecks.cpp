@@ -7,6 +7,7 @@
 #include "PluginMarketSource.h"
 #include "PluginTestPackage.h"
 #include "ProviderRegistry.h"
+#include "PoolTaskGuard.h"
 #include "NativeScene.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -17,7 +18,12 @@
 #include <QUrl>
 #include <QElapsedTimer>
 #include <QJsonArray>
+#include <QRunnable>
 #include <QThread>
+#include <QThreadPool>
+#include <QtConcurrent/QtConcurrentRun>
+#include <atomic>
+#include <stdexcept>
 
 #ifdef Q_OS_IOS
 bool runIOSBridgeChecks(const QString &root);
@@ -332,6 +338,140 @@ bool checkIssue154CameraSettlement(const QString &root) {
     return ok;
 }
 
+class GuardedPoolRunnable final : public QRunnable {
+public:
+    GuardedPoolRunnable(std::atomic<int> &executed, std::atomic<int> &caught)
+        : m_executed(executed), m_caught(caught) {}
+    void run() override {
+        const bool ok = Rhine::runPoolTask("test-pool-runnable-failure",
+                                           [] { throw std::runtime_error("pool runnable fixture"); });
+        if (!ok) {
+            ++m_caught;
+        }
+        ++m_executed;
+    }
+
+private:
+    std::atomic<int> &m_executed;
+    std::atomic<int> &m_caught;
+};
+
+class CountingPoolRunnable final : public QRunnable {
+public:
+    explicit CountingPoolRunnable(std::atomic<int> &executed) : m_executed(executed) {}
+    void run() override { ++m_executed; }
+
+private:
+    std::atomic<int> &m_executed;
+};
+
+bool checkPoolTaskGuard() {
+    bool ok = true;
+    std::atomic<int> calls{0};
+    const bool success = Rhine::runPoolTask("test-pool-success", [&] { ++calls; });
+    if (!success || calls.load() != 1) {
+        qCritical() << "runPoolTask success path" << success << calls.load();
+        ok = false;
+    }
+    const bool runtimeCaught = Rhine::runPoolTask(
+        "test-pool-runtime-error", [] { throw std::runtime_error("pool runtime error fixture"); });
+    const bool afterRuntime = Rhine::runPoolTask("test-pool-after-runtime", [&] { ++calls; });
+    if (runtimeCaught || !afterRuntime || calls.load() != 2) {
+        qCritical() << "runPoolTask std::runtime_error" << runtimeCaught << afterRuntime << calls.load();
+        ok = false;
+    }
+    const bool intCaught = Rhine::runPoolTask("test-pool-int-error", [] { throw 42; });
+    const bool afterInt = Rhine::runPoolTask("test-pool-after-int", [&] { ++calls; });
+    if (intCaught || !afterInt || calls.load() != 3) {
+        qCritical() << "runPoolTask non-std exception" << intCaught << afterInt << calls.load();
+        ok = false;
+    }
+    const bool rangeCaught = Rhine::runPoolTask(
+        "test-pool-range-error", [] { throw std::out_of_range("pool range fixture"); });
+    const bool afterRange = Rhine::runPoolTask("test-pool-after-range", [&] { ++calls; });
+    if (rangeCaught || !afterRange || calls.load() != 4) {
+        qCritical() << "runPoolTask std::out_of_range" << rangeCaught << afterRange << calls.load();
+        ok = false;
+    }
+
+    std::atomic<int> valueCalls{0};
+    const int value = Rhine::runPoolTaskValue(
+        "test-pool-value-success", [&] { ++valueCalls; return 17; }, -1);
+    if (value != 17 || valueCalls.load() != 1) {
+        qCritical() << "runPoolTaskValue success path" << value << valueCalls.load();
+        ok = false;
+    }
+    const QString runtimeFallback = QStringLiteral("pool-fallback-runtime");
+    std::atomic<int> runtimeValueCalls{0};
+    const QString runtimeValue = Rhine::runPoolTaskValue(
+        "test-pool-value-runtime",
+        [&]() -> QString {
+            ++runtimeValueCalls;
+            throw std::runtime_error("pool value runtime fixture");
+        },
+        runtimeFallback);
+    if (runtimeValue != runtimeFallback || runtimeValueCalls.load() != 1 ||
+        runtimeFallback != QStringLiteral("pool-fallback-runtime")) {
+        qCritical() << "runPoolTaskValue std::runtime_error fallback" << runtimeValue
+                    << runtimeValueCalls.load() << runtimeFallback;
+        ok = false;
+    }
+    std::atomic<int> intValueCalls{0};
+    const int intValue = Rhine::runPoolTaskValue(
+        "test-pool-value-int",
+        [&]() -> int {
+            ++intValueCalls;
+            throw 42;
+        },
+        -2);
+    if (intValue != -2 || intValueCalls.load() != 1) {
+        qCritical() << "runPoolTaskValue non-std fallback" << intValue << intValueCalls.load();
+        ok = false;
+    }
+    std::atomic<int> rangeValueCalls{0};
+    const int rangeValue = Rhine::runPoolTaskValue(
+        "test-pool-value-range",
+        [&]() -> int {
+            ++rangeValueCalls;
+            throw std::out_of_range("pool value range fixture");
+        },
+        -7);
+    if (rangeValue != -7 || rangeValueCalls.load() != 1) {
+        qCritical() << "runPoolTaskValue std::out_of_range fallback" << rangeValue
+                    << rangeValueCalls.load();
+        ok = false;
+    }
+
+    auto concurrentFailure = QtConcurrent::run([] {
+        return Rhine::runPoolTask("test-pool-concurrent-failure",
+                                  [] { throw std::runtime_error("pool concurrent fixture"); });
+    });
+    concurrentFailure.waitForFinished();
+    const bool concurrentCaught = !concurrentFailure.result();
+    auto concurrentFollowUp = QtConcurrent::run([] { return 23; });
+    concurrentFollowUp.waitForFinished();
+    if (!concurrentCaught || concurrentFollowUp.result() != 23) {
+        qCritical() << "QtConcurrent guarded task" << concurrentCaught << concurrentFollowUp.result();
+        ok = false;
+    }
+
+    QThreadPool pool;
+    pool.setMaxThreadCount(1);
+    std::atomic<int> runnableExecuted{0};
+    std::atomic<int> runnableCaught{0};
+    std::atomic<int> laterExecuted{0};
+    pool.start(new GuardedPoolRunnable(runnableExecuted, runnableCaught));
+    pool.start(new CountingPoolRunnable(laterExecuted));
+    pool.waitForDone();
+    if (runnableExecuted.load() != 1 || runnableCaught.load() != 1 || laterExecuted.load() != 1) {
+        qCritical() << "QThreadPool guarded runnable" << runnableExecuted.load()
+                    << runnableCaught.load() << laterExecuted.load();
+        ok = false;
+    }
+    qInfo() << "Pool task guard checks:" << (ok ? "passed" : "FAILED");
+    return ok;
+}
+
 }
 
 /** 不创建脚本引擎，验证原生业务可直接使用缓存、账号代数、封面和官方播放边界。 */
@@ -345,6 +485,7 @@ bool runNativeHostChecks(const QString &root) {
     int replies = 0;
     bool ok = checkMarketReleaseCompatibility();
     ok &= checkIssue154CameraSettlement(root);
+    ok &= checkPoolTaskGuard();
     // descriptor 在桥启动前加载；core-only 时仍保留 siren/local。
     const auto &registry = ProviderRegistry::instance();
     ok &= registry.contains("siren") && registry.contains("local");

@@ -18,6 +18,7 @@
 #include <QRegularExpression>
 #include <cmath>
 #include "render/HudPaintStats.h"
+#include "PoolTaskGuard.h"
 #ifdef Q_OS_DARWIN
 #include "AppleHudGlass.h"
 #include <QDataStream>
@@ -433,26 +434,30 @@ void Glyphs::prefetch(const QVector<QPair<QString, QString>> &items) {
     m_prefetchPool.start([this, pending = std::move(pending)] {
         // QRawFont 只能在创建它的线程中使用，后台仅与绘制线程共享缓存的轮廓。
         thread_local QHash<QString, QRawFont> workerFonts;
-        if (workerFonts.isEmpty() && !m_stoppingPrefetch.load()) {
-            for (auto weight : {"light", "regular", "demibold", "bold"}) {
-                const auto file = resourceRoot + "/RhineMiSans-" + weight + ".otf";
-                workerFonts.insert(weight, QRawFont(file, 1000, QFont::PreferNoHinting));
-            }
-            const auto symbols = resourceRoot + "/NotoSansSymbols2-Regular.ttf";
-            workerFonts.insert("symbols", QRawFont(symbols, 1000, QFont::PreferNoHinting));
-        }
-        for (const auto &item : pending) {
-            if (m_stoppingPrefetch.load()) {
-                return;
-            }
-            QMutexLocker lock(&mutex);
-            if (item.needsLayout) {
-                layoutText(item.text, item.weight, 0, workerFonts);
-            } else {
-                for (const auto ch : item.text) {
-                    glyph(QString(ch), item.weight, workerFonts);
+        if (!Rhine::runPoolTask("glyph-prefetch", [&] {
+                if (workerFonts.isEmpty() && !m_stoppingPrefetch.load()) {
+                    for (auto weight : {"light", "regular", "demibold", "bold"}) {
+                        const auto file = resourceRoot + "/RhineMiSans-" + weight + ".otf";
+                        workerFonts.insert(weight, QRawFont(file, 1000, QFont::PreferNoHinting));
+                    }
+                    const auto symbols = resourceRoot + "/NotoSansSymbols2-Regular.ttf";
+                    workerFonts.insert("symbols", QRawFont(symbols, 1000, QFont::PreferNoHinting));
                 }
-            }
+                for (const auto &item : pending) {
+                    if (m_stoppingPrefetch.load()) {
+                        return;
+                    }
+                    QMutexLocker lock(&mutex);
+                    if (item.needsLayout) {
+                        layoutText(item.text, item.weight, 0, workerFonts);
+                    } else {
+                        for (const auto ch : item.text) {
+                            glyph(QString(ch), item.weight, workerFonts);
+                        }
+                    }
+                }
+            })) {
+            workerFonts.clear();
         }
     });
 }
