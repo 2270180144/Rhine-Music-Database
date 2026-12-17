@@ -106,6 +106,10 @@ class MusicLibrary : public QObject {
     bool openArchiveCollection(QJsonObject item, bool play = false, bool fromDiscovery = false);
     bool openArchiveSourceTrack(int lane, const QJsonObject &item, bool open);
     bool openSearchCollection(QJsonObject item);
+    bool hidePlaylist(const QJsonObject &item);
+    bool restoreHiddenPlaylist(const QString &id);
+    QJsonArray hiddenPlaylists() const;
+    bool isHiddenPlaylist(const QJsonObject &item) const;
     bool openArchiveSnapshot(QString title, QJsonArray songs, QJsonObject selected, bool play,
                              bool fromDiscovery = false);
     bool openDiscoveredSong(QString title, const QJsonArray &songs, const QJsonObject &song);
@@ -454,6 +458,15 @@ class MusicLibrary : public QObject {
     bool refreshArchivePlaylistForUse(bool play, const QJsonObject &preferredTrack = {});
     void playDirectoryItems(bool includeAllSongSources = false);
     void advanceArchiveTrackPage();
+    mutable QJsonObject m_hiddenDocument;
+    mutable QString m_hiddenPath;
+    mutable QString m_hiddenScope;
+    mutable QJsonArray m_hiddenRecords;
+    mutable QSet<QString> m_hiddenIds;
+    mutable bool m_hiddenLoaded = false;
+    void syncHiddenPlaylists() const;
+    bool writeHiddenPlaylists() const;
+    QJsonArray visiblePlaylistItems(const QJsonArray &items) const;
     StorageCoordinator m_storage;
     struct SearchPage {
         int offset = 0;

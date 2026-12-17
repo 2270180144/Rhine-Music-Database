@@ -376,7 +376,7 @@ void NativeHud::paintModal(double width, bool glass) {
     const auto x = bounds.x();
     const auto y = bounds.y();
     const auto usable = bounds.width();
-    if (!glass) {
+    if (!glass && modal != "saved") {
         fill(x, y, usable, 836,
              dark ? QJsonArray{0.15, 0.15, 0.15, 1, "calibratedWhite"} : QJsonArray{0.929, 0.922, 0.894, 1});
     }
@@ -390,6 +390,12 @@ void NativeHud::paintModal(double width, bool glass) {
     }
     if (modal == "audio-cache") {
         audioCachePanel(x, y, usable);
+        m_modalControls = false;
+        restore();
+        return;
+    }
+    if (modal == "saved") {
+        savedPanel(x, y, usable);
         m_modalControls = false;
         restore();
         return;

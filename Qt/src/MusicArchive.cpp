@@ -1701,7 +1701,8 @@ bool MusicLibrary::openSearchCollection(QJsonObject item) {
 }
 
 bool MusicLibrary::openSearchPlaylistTrack(const QJsonObject &song, const QString &playlistId) {
-    if (song["kind"] != "song" || song["provider"].toString(provider) != provider || playlistId.isEmpty()) {
+    if (song["kind"] != "song" || song["provider"].toString(provider) != provider || playlistId.isEmpty() ||
+        isHiddenPlaylist(QJsonObject{{"kind", "playlist"}, {"id", playlistId}})) {
         return false;
     }
     const auto key = archiveItemKey({{"kind", "playlist"}, {"id", playlistId}});
@@ -1714,7 +1715,7 @@ bool MusicLibrary::openSearchPlaylistTrack(const QJsonObject &song, const QStrin
 
 bool MusicLibrary::openArchiveCollectionColumn(QJsonObject item, bool play, const QString &temporaryKey,
                                                const QJsonObject &previewSong) {
-    if (!collectionItem(item)) {
+    if (!collectionItem(item) || isHiddenPlaylist(item)) {
         return false;
     }
     const auto key = archiveItemKey(item);

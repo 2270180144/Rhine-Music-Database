@@ -527,7 +527,7 @@ QJsonObject NativeHud::sourceState() const {
             {"x", value->x()}, {"y", value->y()}, {"width", value->width()}, {"height", value->height()}};
     };
     auto inputX = bounds.x() + 53;
-    auto inputY = bounds.y() + 180;
+    auto inputY = bounds.y() + (modal == "saved" ? 178 : 180);
     auto inputWidth = bounds.width() - 106 - libraryToolbarActionWidth();
     auto inputHeight = 54.0;
     const bool spotlight = spotlightSearchOpen();
@@ -583,6 +583,7 @@ QJsonObject NativeHud::sourceState() const {
         {"playbackActive", playbackActive},
         {"commentsMode", commentsMode},
         {"commentsAvailable", m_music->commentsAvailable()},
+        {"discoverAvailable", m_music->isLocal() || !m_music->isSiren()},
         {"archiveName", m_music->libraryName()},
         {"archiveOverviewActive", m_archiveOverviewSelection.has_value()},
         {"archiveColumnsActive", m_music->archiveViewing()},
@@ -639,7 +640,7 @@ QJsonObject NativeHud::sourceState() const {
         {"shortcutSettingsOpacity", m_shortcutSettingsMotion.opacity},
         {"archiveMaskStrength", archiveMaskStrength},
         {"trackListMode", trackListMode},
-        {"archiveTrackList", trackListMode && m_music->archiveViewing() && supportsTrackList()},
+        {"archiveTrackList", archiveTrackListActive() && m_music->archiveViewing() && supportsTrackList()},
         {"detailSort", detailSort},
         {"detailQuery", detailQuery},
         {"desktopMusicSearch", PlatformFeatures::DesktopMusicSearch},
@@ -987,6 +988,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     m_staticCommands = 0;
 #endif
     playerBounds.reset();
+    archiveTrackListBounds.reset();
     if (frame["mode"] == "boot") {
         playerOverflowBounds.reset();
         playerOverflowTrigger.reset();
@@ -1409,7 +1411,9 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
                 value["kind"] == "group"
                     ? "music:expand:" + QString::fromUtf8(QUrl::toPercentEncoding(value["key"].toString()))
                     : "music:result:" + QString::number(lane) + ":" + QString::number(row.index);
-            entries.append(QJsonObject{{"index", index}, {"value", value}, {"action", route}});
+            entries.append(QJsonObject{{"index", index}, {"value", value}, {"action", route},
+                                       {"visibilityAction", playlistVisibilityAction(row, lane)},
+                                       {"hidden", row.index < 0 && value["kind"] == "playlist"}});
         }
         mobile["resultRows"] = entries;
     }
@@ -1476,6 +1480,8 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     if (const int selection = m_responsive.takeArchiveSelection(); selection >= 0) {
         if (archiveOverview) {
             emit archiveOverviewPreviewRequested(selection);
+        } else if (m_music->archiveViewing()) {
+            m_music->selectArchiveTrack(selection, MusicLibrary::TrackAction::Preview, false);
         } else {
             m_music->selectLibraryIndex(selection);
         }
@@ -2115,6 +2121,7 @@ void NativeHud::archiveTrackList(double x, double width) {
     const auto first = std::max(0, int(std::floor(position)) - 5);
     const auto last = std::min(int(values.size()) - 1, int(std::ceil(position)) + 5);
     save();
+    archiveTrackListBounds = QRectF(x - 4., titleY - 290., width - (x - 4.), 610.);
     clip(x - 4, titleY - 290, width - x, 610);
     for (int index = first; index <= last; ++index) {
         const auto relative = index - position;
