@@ -310,7 +310,10 @@ ScanResult scanRoots(const QJsonArray &roots, const QJsonArray &previous, const 
         }
         const auto cover = folderCovers.value(directory);
         const auto cached = old.value(path);
-        if (!cached.isEmpty() && cached["fingerprint"] == fingerprint(file, cover) &&
+        // 旧版索引缺少分组字段，已解析但没有标签的曲目则保留空字符串。
+        const bool hasGroupTags = cached["genre"].isString() && cached["trackNumber"].isString() &&
+                                  cached["discNumber"].isString();
+        if (hasGroupTags && cached["fingerprint"] == fingerprint(file, cover) &&
             (cached["cover"].toString().isEmpty() ||
              QFileInfo::exists(QUrl(cached["cover"].toString()).toLocalFile()))) {
             songs.append(cached);

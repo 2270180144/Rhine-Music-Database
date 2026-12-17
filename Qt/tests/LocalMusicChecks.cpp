@@ -136,7 +136,27 @@ void checkTaggedTracks(const QString &root, const QString &storage, const std::f
           "local tag metadata keeps numeric track and disc numbers");
     if (firstTrack.isEmpty() || secondTrack.isEmpty()) {
         qCritical() << "Local tagged fixture titles were not read as expected";
+        return;
     }
+
+    // 模拟旧版索引，保留文件指纹和目录，并混入一条已更新的记录。
+    auto legacy = firstTrack;
+    legacy.remove("genre");
+    legacy.remove("trackNumber");
+    legacy.remove("discNumber");
+    const QJsonObject index{{"version", 1}, {"roots", tagged.roots()}, {"songs", QJsonArray{legacy, secondTrack}}};
+    check(write(storage + "/index.json", QJsonDocument(index).toJson()), "save legacy local index");
+    LocalMusicLibrary upgraded(storage);
+    upgraded.rescan();
+    check(waitFor([&] { return !upgraded.busy; }) && upgraded.roots() == tagged.roots() &&
+              upgraded.songs().contains(firstTrack) && upgraded.songs().contains(secondTrack) &&
+              upgraded.status.contains("复用 1"),
+          "rescan restores missing tags only for legacy tracks with unchanged fingerprints");
+    LocalMusicLibrary reopened(storage);
+    reopened.rescan();
+    check(waitFor([&] { return !reopened.busy; }) && reopened.songs() == tagged.songs() &&
+              reopened.status.contains("复用 2"),
+          "upgraded tags persist and unchanged tracks are reused after restart");
 }
 QJsonObject document(QString source = "remote") {
     return {{"version", 1},
