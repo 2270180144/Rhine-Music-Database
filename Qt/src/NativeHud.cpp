@@ -527,7 +527,7 @@ QJsonObject NativeHud::sourceState() const {
             {"x", value->x()}, {"y", value->y()}, {"width", value->width()}, {"height", value->height()}};
     };
     auto inputX = bounds.x() + 53;
-    auto inputY = bounds.y() + 180;
+    auto inputY = bounds.y() + (modal == "saved" ? 178 : 180);
     auto inputWidth = bounds.width() - 106 - libraryToolbarActionWidth();
     auto inputHeight = 54.0;
     const bool spotlight = spotlightSearchOpen();
@@ -583,6 +583,7 @@ QJsonObject NativeHud::sourceState() const {
         {"playbackActive", playbackActive},
         {"commentsMode", commentsMode},
         {"commentsAvailable", m_music->commentsAvailable()},
+        {"discoverAvailable", m_music->isLocal() || !m_music->isSiren()},
         {"archiveName", m_music->libraryName()},
         {"archiveOverviewActive", m_archiveOverviewSelection.has_value()},
         {"archiveColumnsActive", m_music->archiveViewing()},
@@ -1418,7 +1419,9 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
                 value["kind"] == "group"
                     ? "music:expand:" + QString::fromUtf8(QUrl::toPercentEncoding(value["key"].toString()))
                     : "music:result:" + QString::number(lane) + ":" + QString::number(row.index);
-            entries.append(QJsonObject{{"index", index}, {"value", value}, {"action", route}});
+            entries.append(QJsonObject{{"index", index}, {"value", value}, {"action", route},
+                                       {"visibilityAction", playlistVisibilityAction(row, lane)},
+                                       {"hidden", row.index < 0 && value["kind"] == "playlist"}});
         }
         mobile["resultRows"] = entries;
     }
@@ -1887,7 +1890,7 @@ void NativeHud::archiveShortcutGuide(bool canReturnToPlaying, double bottom) {
         }
     }
     const double keyX = 60. + labelWidth + 18.;
-    const int lastRow = 4 + int(playBindings.size()) + (showEscape ? 1 : 0);
+    const int lastRow = 5 + int(playBindings.size()) + (showEscape ? 1 : 0);
     const double firstRowY = bottom - shortcutGuideKeyHeight * guideScale / 2. - lastRow * rowHeight;
     double guideRight = keyX;
     const auto row = [&](int index, const QString &label, const QStringList &keys, bool longPress = false) {
@@ -1903,9 +1906,10 @@ void NativeHud::archiveShortcutGuide(bool canReturnToPlaying, double bottom) {
 #else
     row(2, "前后跳 8 首", {"PgUp", "PgDn"});
 #endif
-    row(3, "点选唱片", {});
-    row(4, "长按切换专辑", {}, true);
-    int playRow = 5;
+    row(3, "跳转到歌单首尾", {"Home", "End"});
+    row(4, "点选唱片", {});
+    row(5, "长按切换专辑", {}, true);
+    int playRow = 6;
     for (const auto &[label, binding] : playBindings) {
         row(playRow++, label, {binding});
     }

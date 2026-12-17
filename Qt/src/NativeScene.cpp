@@ -299,6 +299,7 @@ void NativeScene::reduced(bool value) {
 }
 void NativeScene::resize(double width, double height) {
     m_changed = true;
+    m_cameraTargetValid = false;
     m_width = std::max(1.0, width);
     m_height = std::max(1.0, height);
     m_aoProjection = m_projection;
@@ -891,6 +892,7 @@ bool NativeScene::review(QString mode) {
     m_eye = {-62.26, 35.98, 43.28};
     m_aim = {-0.5, 1.1, 0.4};
     m_fov = 6.15;
+    m_cameraTargetValid = false;
     m_aoProjection = Matrix::perspective(34, m_width / m_height, 5, 300);
     m_decryption = {};
     m_theme = {};

@@ -14,9 +14,11 @@
 #include "MusicData.h"
 #include "MusicDiscover.h"
 #include "ProviderRegistry.h"
+#include "PluginSettings.h"
 #include "render/RenderModePolicy.h"
 #include <QGuiApplication>
 #include <QJsonDocument>
+#include <QMap>
 #include <QPointer>
 #include <QStyleHints>
 #include <QUrl>
@@ -815,18 +817,32 @@ void NativeHud::form(QJsonObject fields) {
     }
 }
 
+QString NativeHud::playlistVisibilityAction(const Row &row, int lane) {
+    const auto &item = row.value;
+    const auto id = item["id"].toString();
+    if ((lane != 2 && lane != 3) || item["kind"] != "playlist" || id.isEmpty() ||
+        item["virtual"].toBool() || item["special"].toBool()) {
+        return {};
+    }
+    const auto encoded = QString::fromLatin1(QUrl::toPercentEncoding(id));
+    return row.index < 0 ? "music:restore-hidden-playlist:" + encoded
+                         : "music:hide-playlist:" + QString::number(lane) + ":" + encoded;
+}
+
 /** 查询分组只缓存当前修订；原始索引保留给资料库选择，合唱曲目可进入多个组。 */
 QVector<NativeHud::Row> NativeHud::rows(int lane) {
     if (lane < 0 || lane >= 5) {
         return {};
     }
+    const bool personal = modal == "saved" && (lane == 2 || lane == 3);
     const auto filter = modal == "saved" ? query.toLower() : QString();
     const bool search = lane == 0 && aggregateSearchOpen();
     const auto tag = search ? m_searchTag : QString();
     const auto grouping = search ? QStringLiteral("none") : groupBy;
     const auto key = QString::fromUtf8(
         QJsonDocument(QJsonArray{lane, m_music->provider, double(m_music->accountGeneration()),
-                                 m_music->lists[lane].size(), filter, grouping, activeGroup, search, tag,
+                                 modal == "saved", m_music->uid, m_music->providerVariant, filter,
+                                 grouping, activeGroup, search, tag,
                                  search ? double(m_music->searchPlaylistRevision()) : 0.,
                                  search ? searchResultRowHeight(false) : 0., search ? searchResultRowHeight(true) : 0.,
                                  search ? query.trimmed() : QString(), search ? m_music->keyword : QString()})
@@ -841,11 +857,10 @@ QVector<NativeHud::Row> NativeHud::rows(int lane) {
     double top = 0.;
     for (int index = 0; index < m_music->lists[lane].size(); ++index) {
         const auto value = m_music->lists[lane].at(index).toObject();
-        const auto title = value["title"].toString() + value["artist"].toString() + value["id"].toString();
         const bool tagged = tag.isEmpty() || value["kind"] == tag ||
                             (tag == "library" && value["searchLibrary"].toBool()) ||
                             (tag == "online" && value["searchOnline"].toBool());
-        if (tagged && (filter.isEmpty() || title.toLower().contains(filter))) {
+        if (tagged) {
             const auto identity = search ? value["kind"].toString() + ':' + PlaybackQueue::identity(value) : QString();
             values.append({index, value, {}, identity, top});
             top += searchResultRowHeight(false);
@@ -856,6 +871,35 @@ QVector<NativeHud::Row> NativeHud::rows(int lane) {
                     top += searchResultRowHeight(true);
                 }
             }
+        }
+    }
+    // 仅在个人库补回隐藏行，保留其他行在原始列表中的索引供“查看”使用。
+    if (personal) {
+        QMultiMap<int, QJsonObject> hidden;
+        for (const auto &record : m_music->hiddenPlaylists()) {
+            const auto object = record.toObject();
+            for (const auto &entry : object["entries"].toArray()) {
+                const auto saved = entry.toObject();
+                const auto item = saved["item"].toObject();
+                if (saved["lane"].toInt() == lane && item["kind"] == "playlist" &&
+                    item["id"] == object["id"] && !item["id"].toString().isEmpty()) {
+                    hidden.insert(saved["fullPos"].toInt(saved["position"].toInt()), item);
+                    break;
+                }
+            }
+        }
+        for (auto it = hidden.cbegin(); it != hidden.cend(); ++it) {
+            values.insert(std::clamp(it.key(), 0, int(values.size())), Row{-1, it.value(), {}});
+        }
+    }
+    if (modal == "saved") {
+        m_savedLoadedCount = int(values.size());
+        if (!filter.isEmpty()) {
+            values.removeIf([&filter](const Row &row) {
+                const auto &item = row.value;
+                const auto title = item["title"].toString() + item["artist"].toString() + item["id"].toString();
+                return !title.contains(filter, Qt::CaseInsensitive);
+            });
         }
     }
     const bool songs = std::any_of(values.cbegin(), values.cend(),
@@ -1268,6 +1312,12 @@ void NativeHud::action(QString value) {
         !PlatformFeatures::discRotationAvailable()) {
         return;
     }
+    if (m_responsive.compact() && value == "mobile:lyrics-reveal") {
+        if (lyricsMode && modal.isEmpty()) {
+            revealLyricsControls();
+        }
+        return;
+    }
     if (m_responsive.compact() && lyricsMode && modal.isEmpty() &&
         (value.startsWith("player:") || value.startsWith("mobile:lyrics"))) {
         revealLyricsControls();
@@ -1493,6 +1543,25 @@ void NativeHud::action(QString value) {
     }
     if (value.startsWith("audio-cache:")) {
         applyAudioCacheAction(value);
+        return;
+    }
+    if (value.startsWith("plugin-setting:")) {
+        const auto rest = value.mid(15);
+        const auto first = rest.indexOf(':');
+        const auto second = rest.indexOf(':', first + 1);
+        if (first > 0 && second > first) {
+            const auto provider = rest.left(first);
+            const auto id = rest.mid(first + 1, second - first - 1);
+            const auto rawValue = rest.mid(second + 1);
+            for (const auto &entry : ProviderRegistry::instance().pluginSettings(provider)) {
+                const auto definition = entry.toObject();
+                if (definition.value("id").toString() == id) {
+                    m_host->setPreference(PluginSettings::preferenceKey(provider, id),
+                                          PluginSettings::effectiveValue(definition, rawValue));
+                    break;
+                }
+            }
+        }
         return;
     }
     if (value.startsWith("setting:")) {
@@ -1910,6 +1979,16 @@ void NativeHud::action(QString value) {
     }
     if (value.startsWith("discover:")) {
         auto &discover = *music.discover;
+        auto leaveLyrics = [&] {
+            if (!lyricsMode) {
+                return false;
+            }
+            lyricsMode = false;
+            music.followPlaybackForLyrics = false;
+            suspendLyricsControls();
+            m_lyricsBrowse.reset();
+            return true;
+        };
         const auto name = parts.value(1);
         if (name == "tab") {
             discoverScroll = 0;
@@ -1920,32 +1999,54 @@ void NativeHud::action(QString value) {
                 discover.loadCategories();
             }
         } else if (name == "item") {
+            bool indexValid = false;
             if (parts.size() >= 4) {
                 const auto displaySection = parts.value(2);
                 const auto source = displaySection == "featured" || displaySection == "recommended"
                                         ? QStringLiteral("playlists")
                                         : displaySection;
-                discover.openSection(source, parts.value(3).toInt());
+                const auto index = parts.value(3).toInt(&indexValid);
+                const auto section = discover.sections.constFind(source);
+                if (!indexValid || section == discover.sections.cend() || index < 0 ||
+                    index >= section->items.size()) {
+                    return;
+                }
+                leaveLyrics();
+                discover.openSection(source, index);
             } else {
-                discover.open(parts.value(2).toInt());
+                const auto index = parts.value(2).toInt(&indexValid);
+                if (!indexValid || index < 0 || index >= discover.items.size()) {
+                    return;
+                }
+                leaveLyrics();
+                discover.open(index);
             }
             closeModal();
         } else if (name == "section-retry") {
             discover.ensureSection(parts.value(2));
         } else if (name == "open") {
+            const bool hadLyrics = leaveLyrics();
             if (music.openDaily()) {
                 closeModal();
+            } else if (hadLyrics) {
+                lyricsMode = true;
+                music.followPlaybackForLyrics = true;
             }
         } else if (name == "play-daily") {
+            const bool hadLyrics = leaveLyrics();
             if (music.openDaily()) {
                 music.playDirectory();
                 closeModal();
+            } else if (hadLyrics) {
+                lyricsMode = true;
+                music.followPlaybackForLyrics = true;
             }
         } else if (name == "play") {
             bool indexValid = false;
             const auto index = parts.value(2).toInt(&indexValid);
             if (indexValid && index >= 0 && index < discover.items.size()) {
                 const auto item = discover.items.at(index).toObject();
+                leaveLyrics();
                 if (music.openArchiveCollection(item, true, true)) {
                     closeModal();
                 } else {
@@ -2528,6 +2629,10 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
         }
         return;
     }
+    if (value == " " && !command && frame["mode"] != "boot") {
+        m_music->player.toggle();
+        return;
+    }
     if (!modal.isEmpty()) {
         return;
     }
@@ -2568,16 +2673,18 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
         action("archive:tab-mode");
         return;
     }
-    if (value == " ") {
-        m_music->player.toggle();
+    if (frame["mode"] == "archive" && m_music->archiveViewing() &&
+        (value == "PageUp" || value == "PageDown")) {
+        m_music->archiveMoveTrack(value == "PageUp" ? -8 : 8, false);
+        return;
+    }
+    // Home / End 选曲与播放的唯一入口（Engine 只计算 3D 滚动步长，不移动曲目）；
+    // 目标取自 archiveJumpTarget，预览/播放跟随“切歌不打开详情”。
+    if (frame["mode"] == "archive" && m_music->archiveViewing() && (value == "Home" || value == "End")) {
+        m_music->archiveSelectTrack(m_music->archiveJumpTarget(value == "End"), skipDetailOnSwitch);
         return;
     }
     // “切歌不打开详情”开启后，资料库回车直接播放当前曲目。
-    if (frame["mode"] == "archive" && m_music->archiveViewing() &&
-        (value == "PageUp" || value == "PageDown")) {
-        m_music->archiveMoveTrack(value == "PageUp" ? -8 : 8, skipDetailOnSwitch);
-        return;
-    }
     if (value == "Enter" && enterPlaysSelection()) {
         action("music:play");
         return;
