@@ -22,6 +22,7 @@ MouseArea {
         if (backend.state.closing) {
             return;
         }
+        inputSurface.forceActiveFocus();
         pressedRoute = routeAt(mouse.x, mouse.y);
         dragOriginY = mouse.y;
         lastDragY = mouse.y;

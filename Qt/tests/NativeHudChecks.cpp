@@ -8681,6 +8681,23 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
         qCritical() << "Landscape playlist-scoped search row action did not play selected track (#143)";
         return false;
     }
+
+    // 搜索界面（以及其他弹窗）在输入框失去焦点后，空格键仍应触发播放/暂停（#151）。
+    music.player.loading = false;
+    music.player.failed = false;
+    music.player.state["playing"] = false;
+    music.player.state["requested"] = false;
+    int spaceResumeCount = 0;
+    const auto resumeConnection =
+        QObject::connect(&music.player, &MusicPlayer::playbackStarting, [&] { ++spaceResumeCount; });
+    hud.openModal("search");
+    hud.draw(frame, 1920., 17.);
+    hud.key(" ", false);
+    QObject::disconnect(resumeConnection);
+    if (spaceResumeCount != 1) {
+        qCritical() << "Space key did not toggle playback while search modal was open (#151)";
+        return false;
+    }
     return checkPlayerBarDragPreservesFocus(root, glyphs, content);
 }
 
