@@ -15,6 +15,7 @@
 #include "AppIdentity.h"
 #include "DesktopLyricsAppearance.h"
 #include "Host.h"
+#include "PoolTaskGuard.h"
 #ifdef Q_OS_MACOS
 #include "MacMenuBarSettings.h"
 #endif
@@ -2053,48 +2054,50 @@ void NativeHud::loadImpulse(const QUrl &url) {
         m_host->invalidate();
     });
     watcher->setFuture(QtConcurrent::run([url]() -> QString {
-        const std::atomic_bool cancelled{false};
-        int rate = 0, channels = 0;
-        std::vector<float> samples, block;
-        float peak = 0;
-        const bool decoded = TransitionPcm::decode(url, cancelled, [&](const QAudioBuffer &buffer, qint64) {
-            using Action = TransitionPcm::Action;
-            const auto format = buffer.format();
-            if (!channels) {
-                rate = format.sampleRate();
-                channels = format.channelCount();
-            }
-            if (channels < 1 || channels > 2 || rate < 8000 || rate > 192000 ||
-                channels != format.channelCount() || rate != format.sampleRate() ||
-                !TransitionPcm::floats(buffer, block)) {
-                return Action::Fail;
-            }
-            const size_t limit = 16384 * channels;
-            for (float value : block) {
-                if (!std::isfinite(value)) {
+        return Rhine::runPoolTaskValue("dsp-ir-decode", [&]() -> QString {
+            const std::atomic_bool cancelled{false};
+            int rate = 0, channels = 0;
+            std::vector<float> samples, block;
+            float peak = 0;
+            const bool decoded = TransitionPcm::decode(url, cancelled, [&](const QAudioBuffer &buffer, qint64) {
+                using Action = TransitionPcm::Action;
+                const auto format = buffer.format();
+                if (!channels) {
+                    rate = format.sampleRate();
+                    channels = format.channelCount();
+                }
+                if (channels < 1 || channels > 2 || rate < 8000 || rate > 192000 ||
+                    channels != format.channelCount() || rate != format.sampleRate() ||
+                    !TransitionPcm::floats(buffer, block)) {
                     return Action::Fail;
                 }
-                peak = std::max(peak, std::abs(value));
-                samples.push_back(value);
-                if (samples.size() == limit) {
-                    return Action::Complete;
+                const size_t limit = 16384 * channels;
+                for (float value : block) {
+                    if (!std::isfinite(value)) {
+                        return Action::Fail;
+                    }
+                    peak = std::max(peak, std::abs(value));
+                    samples.push_back(value);
+                    if (samples.size() == limit) {
+                        return Action::Complete;
+                    }
                 }
+                return Action::Continue;
+            });
+            if (!decoded || peak == 0) {
+                return {};
             }
-            return Action::Continue;
-        });
-        if (!decoded || peak == 0) {
-            return {};
-        }
-        for (auto &sample : samples) {
-            sample /= peak;
-        }
-        const auto data = QByteArray::fromRawData(reinterpret_cast<const char *>(samples.data()),
-                                                  samples.size() * sizeof(float));
-        QJsonObject entry{{"name", url.fileName().left(150)},
-                          {"rate", rate},
-                          {"channels", channels},
-                          {"samples", QString::fromLatin1(data.toBase64())}};
-        return QString::fromUtf8(QJsonDocument(entry).toJson(QJsonDocument::Compact));
+            for (auto &sample : samples) {
+                sample /= peak;
+            }
+            const auto data = QByteArray::fromRawData(reinterpret_cast<const char *>(samples.data()),
+                                                      samples.size() * sizeof(float));
+            QJsonObject entry{{"name", url.fileName().left(150)},
+                              {"rate", rate},
+                              {"channels", channels},
+                              {"samples", QString::fromLatin1(data.toBase64())}};
+            return QString::fromUtf8(QJsonDocument(entry).toJson(QJsonDocument::Compact));
+        }, QString());
     }));
 #else
     Q_UNUSED(url)

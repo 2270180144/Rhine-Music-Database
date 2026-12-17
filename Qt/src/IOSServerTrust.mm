@@ -1,4 +1,5 @@
 #include "IOSServerTrust.h"
+#include "PoolTaskGuard.h"
 #include <QFutureWatcher>
 #include <QJsonArray>
 #include <QtConcurrentRun>
@@ -52,5 +53,9 @@ void evaluateIOSServerTrust(QObject *context, const QJsonObject &request, std::f
         watcher->deleteLater();
         reply(trusted);
     });
-    watcher->setFuture(QtConcurrent::run([request] { return verifyServer(request); }));
+    watcher->setFuture(QtConcurrent::run([request] {
+        return Rhine::runPoolTaskValue("ios-server-trust-verify", [&] {
+            return verifyServer(request);
+        }, false);
+    }));
 }

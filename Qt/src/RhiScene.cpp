@@ -21,6 +21,7 @@
 #include "render/ArchiveTextReveal.h"
 #include "render/ArchiveIndexDigits.h"
 #include "render/CoverPrepBudget.h"
+#include "render/SceneTaskRecovery.h"
 #include "render/HotPathProbe.h"
 #include "render/MaterialSlotKey.h"
 #include "render/SceneSyncCache.h"
@@ -122,7 +123,7 @@ static constexpr qint64 MUSIC_TEXTURE_BUDGET_BYTES = 64 * 1024 * 1024;
 //    5 MiB 的中间图；超过上限就让这一帧先不算，下一帧再发（不降级成同步）。
 //  · COVER_UPLOAD_QUEUE_LIMIT：已经算完、等上传预算的成品条数上限，超出丢最旧的。
 //  · COVER_LATENCY_SAMPLES：首次可见延迟只保留最近 N 次，探针报均值/最大值。
-static constexpr int COVER_PREP_MAX_INFLIGHT = 4;
+static constexpr int COVER_PREP_MAX_INFLIGHT = CoverMailbox::Capacity;
 static constexpr int COVER_UPLOAD_QUEUE_LIMIT = 16;
 static constexpr int COVER_LATENCY_SAMPLES = 8;
 
@@ -188,29 +189,6 @@ struct Target {
     QRhiRenderPassDescriptor *rp = nullptr;
 };
 /**
- * 一张封面的预处理成品：整条 mip 链的像素首尾相接。
- * 交付契约是"要么整条链都在，要么判失败"——分层上传必须一次成型，缺层会被后端判成
- * 纹理不完整并采样为黑，所以渲染线程只认 valid()，不做"先传基层、后面补层"。
- */
-struct CoverPrepareResult {
-    qint64 revision = 0;      // QImage::cacheKey()，与 coverTextures 同一键空间
-    quint64 serial = 0;       // 请求代号：过期判定看它，不看 revision 还在不在
-    QString key;              // 发起请求的曲目，仅排障与统计
-    int baseSize = 0;         // 基层边长；0 表示预处理失败
-    int requestFrame = 0;     // 发起时的帧号，首次可见延迟由它算
-    QVector<int> levelBytes;  // 每层字节数，顺序与 mip 层一致
-    QByteArray pixels;        // 层内 RGBA8 行优先、不留行尾填充
-    qint64 bytes = 0;         // == pixels.size()，上传预算按它计
-    bool valid() const { return baseSize > 0 && bytes > 0 && !levelBytes.isEmpty(); }
-};
-/** 工作线程 → 渲染线程的唯一共享物：互斥保护的成品队列。 */
-struct CoverMailbox {
-    QMutex mutex;
-    QQueue<CoverPrepareResult> queue;
-    // Engine 晚于场景销毁；渲染器解绑与工作线程通知共用此锁。
-    Engine *completionReceiver = nullptr;
-};
-/**
  * 单个封面的合成 + mip 链生成。
  * 只碰 QImage / QByteArray：不碰 QRhi、不碰 Renderer 成员、不碰 Glyphs（字形图集是
  * 渲染线程的 GPU 资源），因此可以安全地跑在任意线程上。
@@ -222,29 +200,26 @@ class CoverPrepareTask : public QRunnable {
         : m_box(std::move(box)), m_source(std::move(source)), m_size(coverSize), m_revision(revision),
           m_serial(serial), m_key(std::move(key)), m_requestFrame(requestFrame) {}
     void run() override {
-        auto result = prepare();
-        // 无论成败都入队一条：失败也要让渲染线程知道该改走同步路径，不能静默丢封面。
-        QMutexLocker lock(&m_box->mutex);
-        m_box->queue.enqueue(std::move(result));
-        if (m_box->completionReceiver) {
-            QMetaObject::invokeMethod(m_box->completionReceiver, "requestSceneContent", Qt::QueuedConnection);
-        }
-    }
-
-  private:
-    CoverPrepareResult prepare() {
         CoverPrepareResult result;
         result.revision = m_revision;
         result.serial = m_serial;
         result.key = m_key;
         result.requestFrame = m_requestFrame;
+        m_box->complete(std::move(result), [this](CoverPrepareResult &output) { prepare(output); },
+                        [](QObject *receiver) {
+                            QMetaObject::invokeMethod(receiver, "requestSceneContent", Qt::QueuedConnection);
+                        });
+    }
+
+  private:
+    void prepare(CoverPrepareResult &result) {
         if (m_source.isNull() || m_size <= 0) {
-            return result;  // 无封面占位图要用 Glyphs，留给渲染线程同步画
+            return;  // 无封面占位图要用 Glyphs，留给渲染线程同步画
         }
         // 合成口径必须与同步路径逐像素一致，否则异步/同步两条路会画出不同的封面。
         QImage pixels(m_size, m_size, QImage::Format_RGBA8888_Premultiplied);
         if (pixels.isNull()) {
-            return result;
+            return;
         }
         pixels.fill(QColor::fromRgbF(.36, .45, .45));
         {
@@ -292,7 +267,6 @@ class CoverPrepareTask : public QRunnable {
         }
         result.baseSize = m_size;
         result.bytes = result.pixels.size();
-        return result;
     }
     std::shared_ptr<CoverMailbox> m_box;
     QImage m_source;
@@ -1172,15 +1146,18 @@ class Renderer {
                 return;
             }
             // 普通资料库即可预先栅格化数字。共享像素可跨 RHI 重建复用，渲染线程无需等待字形首次加载。
-            static const auto digits = QtConcurrent::run(ArchiveIndexDigits::rasterize);
-            archiveIndexPending = !items.isEmpty() && !referenceRender && !digits.isFinished();
-            if (!digits.isFinished() && (items.isEmpty() || archiveIndexPending)) {
+            static ArchiveDigitsCache digits;
+            bool pending = false;
+            const auto digitsImage = digits.get(ArchiveIndexDigits::rasterize,
+                                                referenceRender && !items.isEmpty(), pending);
+            archiveIndexPending = pending && !items.isEmpty();
+            if (digitsImage.isNull()) {
                 return;
             }
             ensureArchiveHudPlane();
             archiveIndexAtlas = texture({ArchiveIndexDigits::Width, ArchiveIndexDigits::Height},
                                         QRhiTexture::RGBA8, QRhiTexture::MipMapped);
-            uploadMipped(archiveIndexAtlas, digits.result());
+            uploadMipped(archiveIndexAtlas, digitsImage);
         }
         archiveIndexCodes.reserve(items.size());
         archiveIndexDistances.reserve(items.size());
@@ -2575,12 +2552,10 @@ class Renderer {
         // 预算按帧重置：这是"每帧最多传多少"的上限，不是全局总量。
         uploadedThisFrame = 0;
         coverRetryPending = false;
-        QQueue<CoverPrepareResult> incoming;
-        {
-            QMutexLocker lock(&mailbox->mutex);
-            incoming.swap(mailbox->queue);
-        }
-        for (auto &result : incoming) {
+        CoverMailbox::Batch incoming;
+        const int completed = mailbox->take(incoming);
+        for (int i = 0; i < completed; ++i) {
+            auto &result = incoming[i];
             // 账本先结清：每个在途请求恰好收一条结果，取消过的也要结清，否则名额
             // 会因为"逻辑取消"永久泄漏（或反过来被反复归还，把上限顶高）。
             coverBudget.release(result.serial);
