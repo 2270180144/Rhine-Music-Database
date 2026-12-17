@@ -273,8 +273,8 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         if (name == "search-play") {
             return;
         }
-        if (modal == "search" && lane == 0 && lyricsMode) {
-            // Stop following the playing song before notifications can replace the search selection.
+        if (lyricsMode) {
+            // Stop following the playing song before notifications can replace the selected item.
             lyricsMode = false;
             music.followPlaybackForLyrics = false;
             suspendLyricsControls();
