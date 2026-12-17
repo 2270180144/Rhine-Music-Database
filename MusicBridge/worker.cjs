@@ -267,12 +267,16 @@ async function dispatchRequest(message) {
         if (!provider || !operation) {
             return { body: routeInvalid(), cookies: [] };
         }
+        if (provider === 'siren' || provider === 'netease') {
+            const client = await import('./client/dispatch.mjs');
+            return client.dispatch(message, {
+                resolveSystemProxy: systemProxy?.resolve,
+                recordDiagnostic: (fields) =>
+                    recordPluginDiagnostic(playbackDiagnosticContext.getStore(), fields),
+            });
+        }
         if (pluginRegistry.has(provider)) {
             return dispatchPluginNative(message, provider, operation, message.params?.args || []);
-        }
-        if (provider === 'siren') {
-            const client = await import('./client/dispatch.mjs');
-            return client.dispatch(message, dispatch);
         }
         return { body: pluginMissing(), cookies: [] };
     }

@@ -47,7 +47,7 @@ if (fs.existsSync(source)) {
         if (!manifest.id) {
             throw new Error('Plugin manifest is missing id: ' + manifestFile);
         }
-        if (manifest.id === 'local' || manifest.id === 'siren') {
+        if (manifest.id === 'local' || manifest.id === 'siren' || manifest.id === 'netease') {
             continue;
         }
         const descriptor = {};

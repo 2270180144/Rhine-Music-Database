@@ -219,7 +219,8 @@ MusicPlayer::MusicPlayer(Host *host, MusicApi *api, QObject *parent)
     });
 #endif
     localCovers = QJsonDocument::fromJson(host->preference("local-cover-cache").toUtf8()).object();
-    alternative = host->preference("alternate-source") == "on";
+    const auto alternateSource = host->preference("alternate-source");
+    alternative = alternateSource.isEmpty() || alternateSource == "on";
     const auto saved = QJsonDocument::fromJson(host->preference("play-history").toUtf8()).array();
     const QRegularExpression identifier(QStringLiteral("^[a-zA-Z0-9_-]{1,80}$"));
     for (const auto &value : saved) {

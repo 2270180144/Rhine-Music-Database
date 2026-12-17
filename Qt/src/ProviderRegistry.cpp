@@ -43,7 +43,7 @@ void ProviderRegistry::load(const QString &root, const QJsonArray &verified) {
     for (const auto &entry : verified) {
         const auto manifest = entry.toObject()["manifest"].toObject();
         const auto id = manifest["id"].toString();
-        if (id.isEmpty() || id == "local" || id == "siren" || m_manifests.contains(id)) {
+        if (id.isEmpty() || id == "local" || id == "siren" || id == "netease" || m_manifests.contains(id)) {
             continue;
         }
         QJsonObject descriptor;
@@ -280,7 +280,8 @@ QJsonObject ProviderRegistry::cachePolicy(const QString &id) const {
 }
 
 QJsonObject ProviderRegistry::credentialPolicy(const QString &id) const {
-    return m_manifests.value(id)["credentials"].toObject();
+    const auto manifest = m_manifests.value(id)["credentials"].toObject();
+    return manifest.isEmpty() ? m_descriptors.value(id)["credentials"].toObject() : manifest;
 }
 
 QJsonObject ProviderRegistry::runtimeConfig(const QString &id) const {
@@ -395,7 +396,7 @@ void ProviderRegistry::loadDirectory(const QString &directory, bool overwrite) {
             continue;
         }
         const auto id = value["id"].toString();
-        if (id != "local" && id != "siren") {
+        if (id != "local" && id != "siren" && id != "netease") {
             continue;
         }
         if (overwrite || !m_descriptors.contains(id)) {

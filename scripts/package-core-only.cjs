@@ -16,7 +16,7 @@ fs.rmSync(path.join(destination, 'node_modules'), { recursive: true, force: true
 const descriptors = path.join(destination, 'plugins/descriptors');
 if (fs.existsSync(descriptors)) {
     for (const name of fs.readdirSync(descriptors)) {
-        if (!['local.json', 'siren.json'].includes(name)) {
+        if (!['local.json', 'siren.json', 'netease.json'].includes(name)) {
             fs.rmSync(path.join(descriptors, name), { force: true });
         }
     }

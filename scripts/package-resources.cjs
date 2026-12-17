@@ -40,7 +40,7 @@ fs.mkdirSync(target, {
 });
 // 发布包只放单文件桥接；平台插件和词典资源单独复制。
 fs.copyFileSync(path.join(bundle, 'MusicBridge/worker.cjs'), path.join(target, 'worker.cjs'));
-for (const name of ['lyrics-source.json', 'LyricsKit-LICENSE', 'NODE-LICENSE']) {
+for (const name of ['lyrics-source.json', 'LyricsKit-LICENSE', 'UNBLOCK-LICENSE.txt', 'NODE-LICENSE']) {
     fs.copyFileSync(path.join(bridge, name), path.join(target, name));
 }
 fs.copyFileSync(

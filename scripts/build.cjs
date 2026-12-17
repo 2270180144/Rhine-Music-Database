@@ -132,6 +132,7 @@ function prepareResources() {
         'lyrics-text.cjs',
         'lyrics-source.json',
         'LyricsKit-LICENSE',
+        'UNBLOCK-LICENSE.txt',
         'package.json',
         'package-lock.json',
     ]) {

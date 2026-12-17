@@ -794,7 +794,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 150,
              .titleEn = "ALTERNATE SOURCE",
              .titleZh = "替代音源",
-             .defaultValue = Off,
+             .defaultValue = On,
              .choices = alternativeChoices(),
              .visible = alternativeVisible});
 #if RHINE_DSP

@@ -25,8 +25,8 @@ if (fs.existsSync(descriptors)) {
         .map((name) => name.slice(0, -5))
         .sort();
     check(
-        ids.every((id) => id === 'local' || id === 'siren'),
-        'core-only descriptors must only contain local/siren: ' + ids.join(','),
+        ids.every((id) => id === 'local' || id === 'siren' || id === 'netease'),
+        'core-only descriptors must only contain local/siren/netease: ' + ids.join(','),
     );
 } else {
     failures.push('plugins/descriptors missing');

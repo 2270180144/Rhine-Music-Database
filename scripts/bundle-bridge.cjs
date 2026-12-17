@@ -70,7 +70,10 @@ async function main() {
         define: { 'process.env.RHINE_DESKTOP_FURIGANA': desktopFurigana ? '"1"' : '"0"' },
         logLevel: 'warning',
         logOverride: { 'require-resolve-not-external': 'silent' },
-        plugins: [...(iosRuntime ? [require('./mobile-bridge-plugin.cjs')('ios-web-apis.cjs')] : [])],
+        plugins: [
+            require('./unblock-bridge-plugin.cjs')(),
+            ...(iosRuntime ? [require('./mobile-bridge-plugin.cjs')('ios-web-apis.cjs')] : []),
+        ],
     });
     failOnDynamicRequires(result);
     await esbuild.build({
