@@ -94,6 +94,8 @@ class MusicLibrary : public QObject {
     bool archivePlayPendingTrack();
     bool archiveTrackHasMore() const;
     bool archiveSelectTrack(int index, bool play);
+    /** Home / End 的落点：首曲或当前歌单末曲；分页未完成时指向声明末曲，空歌单落在 0。 */
+    int archiveJumpTarget(bool toEnd) const;
     bool playSelectedArchiveTrack();
     bool appendSelectedArchiveTrack();
     bool queueSelectedArchiveTrackNext();

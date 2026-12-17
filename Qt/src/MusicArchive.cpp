@@ -1362,6 +1362,24 @@ bool MusicLibrary::archiveSelectTrack(int index, bool play) {
     return selectArchiveTrack(index, play ? TrackAction::Play : TrackAction::Preview, false, play);
 }
 
+int MusicLibrary::archiveJumpTarget(bool toEnd) const {
+    const int current = std::max(0, archiveTrackIndex());
+    if (!archiveViewing() || !directory) {
+        // 不可跳转时 Home / End 一致地停在当前位置。
+        return current;
+    }
+    if (!toEnd) {
+        return 0;
+    }
+    // 与 UI 显示的总数保持一致；未加载完的页由 selectArchiveTrack 的待选流程补齐。
+    int target = std::max(0, libraryTotal() - 1);
+    if (!archiveTrackHasMore()) {
+        // 没有更多页时末曲不能超出已加载曲目（例如歌单声明了但未返回的曲目）。
+        target = std::min(target, std::max(0, int(directory->orderedSongs().size()) - 1));
+    }
+    return target;
+}
+
 bool MusicLibrary::playSelectedArchiveTrack() {
     if (current["kind"] != "song" || current["id"].toString().isEmpty()) {
         return false;
