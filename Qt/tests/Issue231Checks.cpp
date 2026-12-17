@@ -122,7 +122,7 @@ void checkPlaylistHiding(const QString &root, Glyphs *glyphs, const QJsonObject 
         a.music.current = p2;
         const auto staleSession = a.music.sessionState();
 
-        a.hud.action("music:hide-playlist");
+        a.music.hidePlaylist(a.music.current);
         expect(ids(a.music.lists[2]) == QStringList{"p1", "p3", "p4"}, ok,
                "Hide playlist did not remove the playlist from my playlists");
         expect(ids(a.music.lists[3]) == QStringList{"c1", "c2"}, ok,
@@ -165,7 +165,7 @@ void checkPlaylistHiding(const QString &root, Glyphs *glyphs, const QJsonObject 
             candidate["virtual"] = rejected.value("id").toString() == "virtual";
             candidate["special"] = rejected.value("id").toString() == "special";
             a.music.current = candidate;
-            a.hud.action("music:hide-playlist");
+            a.music.hidePlaylist(a.music.current);
             expect(ids(a.music.lists[2]) == QStringList{"p1", "p3", "p4"}, ok,
                    "An invalid or special item was accepted for hiding");
         }
@@ -178,7 +178,7 @@ void checkPlaylistHiding(const QString &root, Glyphs *glyphs, const QJsonObject 
         search.music.lists[0] = QJsonArray{p2, album("a1")};
         search.music.lists[2] = QJsonArray{p1, p2};
         search.music.current = p2;
-        search.hud.action("music:hide-playlist");
+        search.music.hidePlaylist(search.music.current);
         expect(ids(search.music.lists[0]) == QStringList{"a1"}, ok,
                "Hidden playlist remained in search results");
     }
@@ -208,7 +208,7 @@ void checkPlaylistHiding(const QString &root, Glyphs *glyphs, const QJsonObject 
             Rig p(root, glyphs, content, "local", "beta");
             p.music.lists[2] = QJsonArray{p1, p2};
             p.music.current = p2;
-            p.hud.action("music:hide-playlist");
+            p.music.hidePlaylist(p.music.current);
             expect(ids(p.music.lists[2]) == QStringList{"p1"}, ok,
                    "Hiding in a second account failed");
         }
@@ -219,7 +219,7 @@ void checkPlaylistHiding(const QString &root, Glyphs *glyphs, const QJsonObject 
             other.hud.action("music:restore-hidden-playlist:p2");
             expect(ids(other.music.lists[2]) == QStringList{"p1", "p2"}, ok,
                    "Another account's restore action changed a different account");
-            other.hud.action("music:hide-playlist");
+            other.music.hidePlaylist(other.music.current);
             expect(ids(other.music.lists[2]) == QStringList{"p1"}, ok,
                    "Hiding the same playlist in a different account failed");
         }
@@ -227,7 +227,7 @@ void checkPlaylistHiding(const QString &root, Glyphs *glyphs, const QJsonObject 
             Rig siren(root, glyphs, content, "siren", "beta");
             siren.music.lists[2] = QJsonArray{p1, p2};
             siren.music.current = p2;
-            siren.hud.action("music:hide-playlist");
+            siren.music.hidePlaylist(siren.music.current);
             expect(ids(siren.music.lists[2]) == QStringList{"p1"}, ok,
                    "Hiding the same playlist under another provider failed");
         }
@@ -258,7 +258,7 @@ void checkPlaylistHiding(const QString &root, Glyphs *glyphs, const QJsonObject 
         empty.hud.action("music:restore-hidden-playlist:missing");
         expect(ids(empty.music.lists[2]).isEmpty(), ok,
                "Restoring from an empty hidden list changed the playlist list");
-        empty.hud.action("music:hide-playlist");
+        empty.music.hidePlaylist(empty.music.current);
         expect(empty.music.lists[2].isEmpty(), ok,
                "Hiding with no current playlist changed the empty list");
     }
@@ -269,11 +269,20 @@ void checkPlaylistHiding(const QString &root, Glyphs *glyphs, const QJsonObject 
         for (const auto &item : {p1, p3, p2, p4}) {
             order.music.directory.reset();
             order.music.current = item;
-            order.hud.action("music:hide-playlist");
+            order.music.hidePlaylist(order.music.current);
         }
         expect(order.music.lists[2].isEmpty(), ok,
                "Hiding all playlists did not leave the playlist lane empty");
 
+        order.hud.openModal("saved");
+        order.hud.action("music:collection:2");
+        const auto rows = order.hud.rows(2);
+        QStringList savedIds;
+        for (const auto &row : rows) {
+            savedIds.append(row.value["id"].toString());
+        }
+        expect(savedIds == QStringList{"p1", "p2", "p3", "p4"}, ok,
+               "My Music lost the original order after hiding every playlist");
         for (const QString &id : {QString("p2"), QString("p4"), QString("p1"), QString("p3")}) {
             order.hud.action("music:restore-hidden-playlist:" +
                              QString::fromLatin1(QUrl::toPercentEncoding(id)));
@@ -290,7 +299,7 @@ void checkPlaylistHiding(const QString &root, Glyphs *glyphs, const QJsonObject 
         for (const auto &item : {p1, p3, p5}) {
             single.music.directory.reset();
             single.music.current = item;
-            single.hud.action("music:hide-playlist");
+            single.music.hidePlaylist(single.music.current);
         }
         expect(ids(single.music.lists[2]) == QStringList{"p2", "p4"}, ok,
                "Hiding a subset of playlists failed: " + ids(single.music.lists[2]).join(','));
@@ -346,7 +355,7 @@ void checkPlaylistHiding(const QString &root, Glyphs *glyphs, const QJsonObject 
         Rig invalid(root, glyphs, content, "local", "invalid");
         invalid.music.lists[2] = QJsonArray{p1, p2};
         invalid.music.current = p2;
-        invalid.hud.action("music:hide-playlist");
+        invalid.music.hidePlaylist(invalid.music.current);
         expect(ids(invalid.music.lists[2]) == QStringList{"p1"}, ok,
                "Malformed hidden-playlists.json prevented hiding");
         expect(loadHidden(hiddenPath).contains("scopes"), ok,
@@ -373,7 +382,7 @@ bool checkPluginSettings(const QString &root, bool &ok) {
         {"schemaVersion", 2},
         {"id", "fixture"},
         {"display", QJsonObject{{"name", "Fixture"}}},
-        {"capabilities", QJsonObject{}},
+        {"capabilities", QJsonObject{{"playlistManagement", QJsonObject{{"create", true}}}}},
         {"credentials", QJsonObject{{"variants", QJsonArray{QJsonObject{{"id", "a"}}, QJsonObject{{"id", "b"}}}}}},
         {"settings", settings},
     };
@@ -461,9 +470,82 @@ bool checkPluginSettings(const QString &root, bool &ok) {
     music.nickname = "Account";
     music.hasMore.fill(false);
     music.lists[2] = QJsonArray{playlist("p1"), playlist("p2")};
-    music.current = playlist("p2");
-    hud.action("music:hide-playlist");
+    music.current = playlist("p1");
     const QJsonObject frame{{"mode", "archive"}};
+    hud.openModal("saved");
+    hud.action("music:collection:2");
+    hud.draw(frame, 1920., 1.);
+    expect(hasAction(hud.hits, "music:hide-playlist:2:p2"), ok, "Missing personal playlist hide action");
+    hud.action("music:hide-playlist:2:p2");
+    hud.draw(frame, 1920., 1.);
+    expect(ids(music.lists[2]) == QStringList{"p1"} && hud.savedRowCount == 2 &&
+               hasAction(hud.hits, "music:restore-hidden-playlist:p2"), ok,
+           "Hidden playlist should remain in My Music only");
+    {
+        QScopedValueRollback<bool> theme(hud.dark);
+        QScopedValueRollback<NativeHud::GlassBackend> backend(hud.glassBackend);
+        for (const auto &mode : {QString("light"), QString("dark"), QString("glass")}) {
+            hud.dark = mode != "light";
+            hud.glassBackend = mode == "glass" ? NativeHud::GlassBackend::Frosted : NativeHud::GlassBackend::None;
+            auto themed = frame;
+            themed["glassCase"] = mode == "glass";
+            hud.draw(themed, 1440., 1.);
+            const auto hitRect = [&](const QString &action) {
+                QRectF result;
+                for (const auto &entry : hud.hits) {
+                    const auto hit = entry.toObject();
+                    if (hit["action"] == action) {
+                        result = {hit["x"].toDouble(), hit["y"].toDouble(),
+                                  hit["width"].toDouble(), hit["height"].toDouble()};
+                    }
+                }
+                return result;
+            };
+            const auto hide = hitRect("music:hide-playlist:2:p1");
+            const auto restore = hitRect("music:restore-hidden-playlist:p2");
+            const auto open = hitRect("music:result:2:0");
+            expect(hide.width() >= 44 && hide.height() >= 44 && restore.size() == hide.size() &&
+                       restore.left() == hide.left() && restore.top() >= hide.bottom() &&
+                       open.left() >= hide.right() && open.width() >= 44 && open.height() >= 44,
+                   ok, mode + " playlist controls overlap or are too small");
+            bool aligned = false;
+            for (const auto &op : hud.commands) {
+                const auto command = op.toArray();
+                if (command[0] == "text" && command[1].toString().startsWith("ACTION")) {
+                    aligned = command[2].toDouble() == hide.left();
+                }
+            }
+            expect(aligned && hasAction(hud.hits, "music:create-playlist"), ok,
+                   mode + " action header moved when creation is available");
+        }
+    }
+    hud.query = "p2";
+    hud.draw(frame, 1920., 1.);
+    expect(hud.savedRowCount == 1 && hasAction(hud.hits, "music:restore-hidden-playlist:p2"), ok,
+           "Personal search lost the hidden playlist");
+    hud.action("music:restore-hidden-playlist:p2");
+    hud.draw(frame, 1920., 1.);
+    expect(hasAction(hud.hits, "music:hide-playlist:2:p2") && hasAction(hud.hits, "music:result:2:1"),
+           ok, "Restoring a filtered playlist lost its original index");
+    hud.query.clear();
+    music.lists[3] = QJsonArray{playlist("fav:1"), playlist("fav:2")};
+    hud.action("music:collection:3");
+    hud.draw(frame, 1920., 1.);
+    expect(hasAction(hud.hits, "music:hide-playlist:3:fav%3A1"), ok, "Missing collected playlist action");
+    hud.action("music:hide-playlist:3:fav%3A1");
+    hud.draw(frame, 1920., 1.);
+    expect(hasAction(hud.hits, "music:restore-hidden-playlist:fav%3A1") &&
+               hasAction(hud.hits, "music:result:3:0") && hud.savedRowCount == 2, ok,
+           "Hidden collected playlist displaced the next playlist action");
+    hud.action("music:restore-hidden-playlist:fav%3A1");
+    hud.action("music:collection:2");
+    hud.draw(frame, 393., 1.);
+    hud.action("music:collection:2");
+    hud.draw(frame, 393., 1.);
+    expect(hasAction(hud.hits, "music:hide-playlist:2:p2"), ok, "Missing compact playlist hide action");
+    hud.action("music:hide-playlist:2:p2");
+    hud.draw(frame, 393., 1.);
+    expect(hasAction(hud.hits, "music:restore-hidden-playlist:p2"), ok, "Missing compact restore action");
     hud.openModal("settings");
     hud.draw(frame, 1920., 1.);
     hud.action("settings:category:sources");

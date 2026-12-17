@@ -213,7 +213,7 @@ void NativeHud::searchResultList(double x, double y, double width) {
     const auto &highlightQuery = scoped ? m_playlistSearchQuery : m_music->keyword;
     for (int index = first; index <= last; ++index) {
         const auto rowY = y + ResultListTop + index * ResultRowHeight - searchScroll;
-        resultListRow(values.at(index), x, rowY, width, highlightQuery, 0);
+        resultListRow(values.at(index), x, rowY, width, highlightQuery);
     }
     restore();
     HudScroll::clipHits(hits, int(firstHit), viewport);
@@ -230,25 +230,17 @@ void NativeHud::searchResultList(double x, double y, double width) {
     }
 }
 
-void NativeHud::resultListRow(const Row &entry, double x, double y, double width, const QString &query,
-                              int lane, const QString &coverKey) {
+void NativeHud::resultListRow(const Row &entry, double x, double y, double width, const QString &query) {
     const auto left = x + SearchInset;
     const auto usable = width - SearchInset * 2;
     const auto muted = mutedInk(ink());
     const auto &value = entry.value;
     const auto title = value["title"].toString();
-    const bool showCover = lane > 0;
-    const auto coverX = left + SearchTitleX;
-    const auto titleX = coverX + (showCover ? LibraryCoverColumn : 0.);
-    const auto titleWidth = width - 308 - (titleX - coverX);
+    const auto titleX = left + SearchTitleX;
+    const auto titleWidth = width - 308;
 
     rule(left, y + ResultRowHeight - 1, usable, 0.16);
     text(fit(value["id"].toString(), 10, 92, "regular"), left, y + 20, 10, "regular", 0, muted);
-    if (showCover && value["kind"] != "group") {
-        const auto coverY = y + (ResultRowHeight - LibraryCoverSize) / 2;
-        fill(coverX, coverY, LibraryCoverSize, LibraryCoverSize, searchTagFill(dark));
-        image(coverKey, coverX, coverY, LibraryCoverSize, LibraryCoverSize);
-    }
     searchTitle(title, query, titleX, y + 11, 18, titleWidth);
 
     auto kind = value["kind"].toString().toUpper();
@@ -268,7 +260,7 @@ void NativeHud::resultListRow(const Row &entry, double x, double y, double width
     text(kind, titleX + 5, detailY + 1, 8, "regular", 0.06, muted);
     text(fit(detail, 10, titleWidth - tagWidth - 8, "regular"),
          titleX + tagWidth + 8, detailY, 10, "regular", 0, muted);
-    const bool playFromSearch = lane == 0 && value["kind"] == "song" && entry.index >= 0;
+    const bool playFromSearch = value["kind"] == "song" && entry.index >= 0;
     const auto actionX = x + width - SearchActionWidth;
     if (playFromSearch) {
         text("播放 ▶", actionX, y + 20, 11, "demibold");
@@ -281,7 +273,7 @@ void NativeHud::resultListRow(const Row &entry, double x, double y, double width
     const auto action =
         value["kind"].toString() == "group"
             ? "music:expand:" + QString::fromUtf8(QUrl::toPercentEncoding(value["key"].toString()))
-            : "music:result:" + QString::number(lane) + ":" + QString::number(entry.index);
+            : "music:result:0:" + QString::number(entry.index);
     hit(left, y, playFromSearch ? actionX - 10 - left : usable, ResultRowHeight, action, title);
 }
 

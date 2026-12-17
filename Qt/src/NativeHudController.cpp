@@ -17,6 +17,7 @@
 #include "render/RenderModePolicy.h"
 #include <QGuiApplication>
 #include <QJsonDocument>
+#include <QMap>
 #include <QPointer>
 #include <QStyleHints>
 #include <QUrl>
@@ -809,18 +810,32 @@ void NativeHud::form(QJsonObject fields) {
     }
 }
 
+QString NativeHud::playlistVisibilityAction(const Row &row, int lane) {
+    const auto &item = row.value;
+    const auto id = item["id"].toString();
+    if ((lane != 2 && lane != 3) || item["kind"] != "playlist" || id.isEmpty() ||
+        item["virtual"].toBool() || item["special"].toBool()) {
+        return {};
+    }
+    const auto encoded = QString::fromLatin1(QUrl::toPercentEncoding(id));
+    return row.index < 0 ? "music:restore-hidden-playlist:" + encoded
+                         : "music:hide-playlist:" + QString::number(lane) + ":" + encoded;
+}
+
 /** 查询分组只缓存当前修订；原始索引保留给资料库选择，合唱曲目可进入多个组。 */
 QVector<NativeHud::Row> NativeHud::rows(int lane) {
     if (lane < 0 || lane >= 5) {
         return {};
     }
+    const bool personal = modal == "saved" && (lane == 2 || lane == 3);
     const auto filter = modal == "saved" ? query.toLower() : QString();
     const bool search = lane == 0 && aggregateSearchOpen();
     const auto tag = search ? m_searchTag : QString();
     const auto grouping = search ? QStringLiteral("none") : groupBy;
     const auto key = QString::fromUtf8(
         QJsonDocument(QJsonArray{lane, m_music->provider, double(m_music->accountGeneration()),
-                                 m_music->lists[lane].size(), filter, grouping, activeGroup, search, tag,
+                                 modal == "saved", m_music->uid, m_music->providerVariant, filter,
+                                 grouping, activeGroup, search, tag,
                                  search ? double(m_music->searchPlaylistRevision()) : 0.,
                                  search ? searchResultRowHeight(false) : 0., search ? searchResultRowHeight(true) : 0.,
                                  search ? query.trimmed() : QString(), search ? m_music->keyword : QString()})
@@ -835,11 +850,10 @@ QVector<NativeHud::Row> NativeHud::rows(int lane) {
     double top = 0.;
     for (int index = 0; index < m_music->lists[lane].size(); ++index) {
         const auto value = m_music->lists[lane].at(index).toObject();
-        const auto title = value["title"].toString() + value["artist"].toString() + value["id"].toString();
         const bool tagged = tag.isEmpty() || value["kind"] == tag ||
                             (tag == "library" && value["searchLibrary"].toBool()) ||
                             (tag == "online" && value["searchOnline"].toBool());
-        if (tagged && (filter.isEmpty() || title.toLower().contains(filter))) {
+        if (tagged) {
             const auto identity = search ? value["kind"].toString() + ':' + PlaybackQueue::identity(value) : QString();
             values.append({index, value, {}, identity, top});
             top += searchResultRowHeight(false);
@@ -850,6 +864,35 @@ QVector<NativeHud::Row> NativeHud::rows(int lane) {
                     top += searchResultRowHeight(true);
                 }
             }
+        }
+    }
+    // 仅在个人库补回隐藏行，保留其他行在原始列表中的索引供“查看”使用。
+    if (personal) {
+        QMultiMap<int, QJsonObject> hidden;
+        for (const auto &record : m_music->hiddenPlaylists()) {
+            const auto object = record.toObject();
+            for (const auto &entry : object["entries"].toArray()) {
+                const auto saved = entry.toObject();
+                const auto item = saved["item"].toObject();
+                if (saved["lane"].toInt() == lane && item["kind"] == "playlist" &&
+                    item["id"] == object["id"] && !item["id"].toString().isEmpty()) {
+                    hidden.insert(saved["fullPos"].toInt(saved["position"].toInt()), item);
+                    break;
+                }
+            }
+        }
+        for (auto it = hidden.cbegin(); it != hidden.cend(); ++it) {
+            values.insert(std::clamp(it.key(), 0, int(values.size())), Row{-1, it.value(), {}});
+        }
+    }
+    if (modal == "saved") {
+        m_savedLoadedCount = int(values.size());
+        if (!filter.isEmpty()) {
+            values.removeIf([&filter](const Row &row) {
+                const auto &item = row.value;
+                const auto title = item["title"].toString() + item["artist"].toString() + item["id"].toString();
+                return !title.contains(filter, Qt::CaseInsensitive);
+            });
         }
     }
     const bool songs = std::any_of(values.cbegin(), values.cend(),

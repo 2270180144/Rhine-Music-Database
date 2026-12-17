@@ -1540,7 +1540,21 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
             cover(c, value["image"].toString(), {x, top, 169, 169});
             c.text(value["title"].toString(), x, top + 179, 13, 104, "demibold");
             c.text(value["artist"].toString(), x, top + 201, 10, 169, "regular", c.muted);
-            c.hit({x, top, 169, 217}, entry["action"].toString(), value["title"].toString());
+            const auto toggle = entry["visibilityAction"].toString();
+            const bool hidden = entry["hidden"].toBool();
+            if (!toggle.isEmpty()) {
+                c.button({x + 103, top + 5, 61, 40}, hidden ? "恢复" : "隐藏", toggle);
+            }
+            if (hidden) {
+                c.text("已隐藏", x + 114, top + 180, 10, 55, "demibold", c.amber);
+                continue;
+            }
+            if (toggle.isEmpty()) {
+                c.hit({x, top, 169, 217}, entry["action"].toString(), value["title"].toString());
+            } else {
+                c.hit({x, top + 45, 169, 172}, entry["action"].toString(), value["title"].toString());
+                c.hit({x, top, 103, 45}, entry["action"].toString(), value["title"].toString());
+            }
             if (value["kind"] == "playlist") {
                 c.text("▶ 全部", x + 114, top + 180, 9, 55);
                 c.hit({x + 110, top + 169, 59, 44}, collectionPlayRoute(value), "播放全部");

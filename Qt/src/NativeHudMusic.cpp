@@ -148,10 +148,17 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         return;
     }
     if (name == "hide-playlist") {
-        const auto item = music.directory && music.directory->item["kind"] == "playlist"
-                              ? music.directory->item
-                              : (music.current["kind"] == "playlist" ? music.current : QJsonObject{});
-        if (item.isEmpty() || !music.hidePlaylist(item)) {
+        const int lane = parts.value(2).toInt();
+        if (modal != "saved" || lane != musicCollection || (lane != 2 && lane != 3)) {
+            return;
+        }
+        const auto id = QUrl::fromPercentEncoding(parts.value(3).toUtf8());
+        const int index = MusicData::indexOfId(music.lists[lane], id);
+        if (index < 0) {
+            return;
+        }
+        const auto item = music.lists[lane].at(index).toObject();
+        if (!music.hidePlaylist(item)) {
             return;
         }
         if (music.directory && music.directory->item["id"] == item["id"] && music.directory->item["kind"] == "playlist") {

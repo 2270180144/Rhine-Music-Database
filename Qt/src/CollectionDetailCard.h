@@ -61,7 +61,6 @@ struct Model {
     Choice clearSearch;
     Choice rename;
     Choice remove;
-    Choice hidePlaylist;
     Choice subscribe;
     Choice source;
     Choice more;

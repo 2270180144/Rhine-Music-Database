@@ -1253,9 +1253,13 @@ if(WIN32 OR (APPLE AND NOT IOS) OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
                          PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 if(WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    if(RHINE_ENABLE_DSP)
-        find_program(RHINE_QMLTESTRUNNER qmltestrunner HINTS "${Qt6_DIR}/../../../bin" NO_DEFAULT_PATH)
-        if(RHINE_QMLTESTRUNNER)
+    find_program(RHINE_QMLTESTRUNNER qmltestrunner HINTS "${Qt6_DIR}/../../../bin" NO_DEFAULT_PATH)
+    if(RHINE_QMLTESTRUNNER)
+        add_test(NAME qt_result_list_input_regression COMMAND "${RHINE_QMLTESTRUNNER}"
+                 -input "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/qml/tst_ResultListInput.qml")
+        set_tests_properties(qt_result_list_input_regression PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+        if(RHINE_ENABLE_DSP)
             add_test(NAME qt_tuning_input_regression COMMAND "${RHINE_QMLTESTRUNNER}"
                      -input "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/qml/tst_TuningInput.qml")
             set_tests_properties(qt_tuning_input_regression PROPERTIES
