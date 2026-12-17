@@ -623,7 +623,7 @@ void PlaybackQueue::restore(const QJsonArray &saved, int savedIndex, bool hydrat
     }
     if (hydrate) {
         QJsonArray ids;
-        for (const auto &value : orderedEntries(saved, m_orderBeforeShuffle, trackKey)) {
+        for (const auto &value : saved) {
             const auto track = value.toObject();
             if (track["kind"] == "song" && !track["id"].toString().isEmpty()) {
                 ids.append(track["id"]);
