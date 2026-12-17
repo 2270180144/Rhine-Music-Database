@@ -8654,30 +8654,57 @@ bool checkSirenSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonO
         return false;
     }
 
-    // 塞壬唱片源无评论和发现能力：竖屏底栏不应显示「发现」，竖屏歌曲页不应显示无效「评论」按钮（#140）。
-    const auto hasCommandText = [](const QJsonArray &commands, const QString &label) {
-        for (const auto &entry : commands) {
-            const auto op = entry.toArray();
-            if (op.size() >= 2 && (op.at(0) == "text" || op.at(0) == "text-center") && op.at(1).toString() == label) {
-                return true;
-            }
-        }
-        return false;
-    };
-    hud.draw(frame, 520., 14.);
-    if (hud.state()["discoverAvailable"].toBool() || hasAction(hud.hits, "discover") ||
-        hasCommandText(hud.commands, QStringLiteral("发现")) ||
-        hasCommandText(hud.commands, QStringLiteral("DISCOVER"))) {
-        qCritical() << "Portrait Siren navigation exposed unavailable discover tab (#140)";
-        return false;
-    }
+    // 塞壬唱片等在线音源命中音频缓存时，横屏和竖屏应标注为「本地缓存」而非「本地」（#138）。
+    music.player.current = second;
+    music.player.loading = false;
+    music.player.failed = false;
+    music.player.cachedPlayback = true;
+    music.player.actualQuality = "lossless";
+    music.player.state["quality"] = "lossless";
     QJsonObject detailFrame = frame;
     detailFrame["mode"] = "detail";
     detailFrame["detail"] = 1.;
+    hud.modal.clear();
+    hud.closing = false;
+    const auto collectText = [](const QJsonArray &commands) {
+        QStringList texts;
+        for (const auto &entry : commands) {
+            const auto op = entry.toArray();
+            if (op.size() >= 2 && (op.at(0) == "text" || op.at(0) == "text-center" || op.at(0) == "text-right")) {
+                texts.append(op.at(1).toString());
+            }
+        }
+        return texts;
+    };
+    // 塞壬唱片源无评论和发现能力，竖屏不应显示对应入口（#140）。
+    hud.draw(frame, 520., 13.8);
+    const auto navigationTexts = collectText(hud.commands);
+    if (hud.state()["discoverAvailable"].toBool() || hasAction(hud.hits, "discover") ||
+        navigationTexts.contains(QStringLiteral("发现")) || navigationTexts.contains(QStringLiteral("DISCOVER"))) {
+        qCritical() << "Portrait Siren navigation exposed unavailable discover tab (#140)";
+        return false;
+    }
+    hud.draw(detailFrame, 1920., 14.);
+    const auto landscapeTexts = collectText(hud.commands);
+    if (!landscapeTexts.contains(QStringLiteral("本地缓存")) || landscapeTexts.contains(QStringLiteral("本地"))) {
+        qCritical() << "Landscape cached Siren track did not label badge as 本地缓存 (#138)" << landscapeTexts;
+        return false;
+    }
     hud.draw(detailFrame, 520., 14.2);
+    const auto portraitTexts = collectText(hud.commands);
     if (hud.state()["commentsAvailable"].toBool() || hasAction(hud.hits, "music:comments") ||
-        hasCommandText(hud.commands, QStringLiteral("评论"))) {
+        portraitTexts.contains(QStringLiteral("评论"))) {
         qCritical() << "Portrait Siren song detail exposed unavailable comments button (#140)";
+        return false;
+    }
+    const bool hasPortraitCached = std::any_of(portraitTexts.cbegin(), portraitTexts.cend(), [](const QString &t) {
+        return t.contains(QStringLiteral("· 本地缓存"));
+    });
+    const bool hasPortraitLegacyLocal = std::any_of(portraitTexts.cbegin(), portraitTexts.cend(), [](const QString &t) {
+        return t.endsWith(QStringLiteral("· 本地"));
+    });
+    if (!hasPortraitCached || hasPortraitLegacyLocal) {
+        qCritical() << "Portrait cached Siren track did not label quality as 本地缓存 (#138)" << portraitTexts;
         return false;
     }
     return true;

@@ -362,7 +362,7 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
     }();
     const bool cachedHit = current && !model.local && s["playerCachedPlayback"].toBool();
     const auto qualityDisplay =
-        cachedHit && !quality.isEmpty() ? quality + QStringLiteral(" · 本地") : quality;
+        cachedHit && !quality.isEmpty() ? quality + QStringLiteral(" · 本地缓存") : quality;
     const bool canOpenQuality = !model.local && !qualityDisplay.isEmpty();
     const auto liked = s["selectedSongLiked"];
     const double body = top + layout.bodyOffset;
@@ -554,7 +554,7 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
             c.rightText(remainingText, 373., timeY, 11., "demibold", timeColor);
             if (!qualityDisplay.isEmpty()) {
                 const double badgeW =
-                    std::clamp(c.measure(qualityDisplay, 9.5, "demibold") + 16., 40., 136.);
+                    std::clamp(c.measure(qualityDisplay, 9.5, "demibold") + 16., 40., 168.);
                 const QRectF badgeRect(196.5 - badgeW / 2., timeY - 2., badgeW, 18.);
                 QJsonArray badgeBg = playedColor;
                 badgeBg[3] = .15;
