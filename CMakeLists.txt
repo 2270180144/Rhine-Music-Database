@@ -208,6 +208,7 @@ set(RHINE_CORE_SOURCES
     Qt/src/MusicSearch.cpp
     Qt/src/MusicArchive.cpp
     Qt/src/MusicLibrary.h
+    Qt/src/MusicGrouping.h
     Qt/src/NativeHud.h
     Qt/src/ResponsiveHudCanvas.cpp
     Qt/src/ResponsiveHudCanvas.h

@@ -1,5 +1,6 @@
 #include "NativeHud.h"
 #include "MusicData.h"
+#include "MusicGrouping.h"
 #include "DiscoverArtwork.h"
 #include <QUrl>
 #include <algorithm>
@@ -124,29 +125,32 @@ void NativeHud::searchToolbar(double x, double y, double width) {
             std::any_of(m_music->lists[0].cbegin(), m_music->lists[0].cend(),
                         [](const QJsonValue &value) { return value.toObject()["kind"].toString() == "song"; });
         if (songs) {
-            const QStringList groupLabels{"原序", "歌手分组", "专辑分组"};
-            const QStringList groupKeys{"none", "artist", "album"};
+            const auto modes = MusicGrouping::modes(m_music->isLocal());
             QVector<double> widths;
-            double total = 0;
-            for (const auto &label : groupLabels) {
-                const auto labelWidth = m_glyphs->width(label, 11, "regular");
+            double labelTotal = 0;
+            for (const auto &mode : modes) {
+                const auto labelWidth = m_glyphs->width(mode.label, 11, "regular");
                 widths.append(labelWidth);
-                total += labelWidth;
+                labelTotal += labelWidth;
             }
-            total += SearchSortGap * (groupLabels.size() - 1);
-            double sortX = x + width - SearchInset - total;
+            const double sortRight = x + width - SearchInset;
+            const double fitGap = modes.size() > 1
+                                      ? (sortRight - cursor - 24 - labelTotal) / (modes.size() - 1)
+                                      : SearchSortGap;
+            const double gap = std::clamp(fitGap, 8., SearchSortGap);
+            double sortX = sortRight - labelTotal - gap * (modes.size() - 1);
             fill(sortX - 16, y + SearchTabTop + 6, 1, SearchTabHeight - 12, faintInk(ink(), 0.18));
-            for (int index = 0; index < groupLabels.size(); ++index) {
-                const auto label = groupLabels.at(index);
-                const bool active = groupBy == groupKeys.at(index);
+            for (int index = 0; index < modes.size(); ++index) {
+                const auto &mode = modes.at(index);
+                const bool active = groupBy == mode.key;
                 hit(sortX - 4, y + SearchTabTop, widths.at(index) + 8, SearchTabHeight,
-                    "music:group:" + QString::number(index), label);
-                text(label, sortX, y + SearchTabTop + 11, 11, active ? "demibold" : "regular", 0,
+                    "music:group:" + QString::number(index), mode.label);
+                text(mode.label, sortX, y + SearchTabTop + 11, 11, active ? "demibold" : "regular", 0,
                      active ? ink() : muted);
                 if (active) {
                     fill(sortX, y + SearchTabTop + SearchTabHeight - 2, widths.at(index), 2, gold);
                 }
-                sortX += widths.at(index) + SearchSortGap;
+                sortX += widths.at(index) + gap;
             }
         }
     }

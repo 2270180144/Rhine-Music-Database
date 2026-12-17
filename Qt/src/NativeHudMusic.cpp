@@ -1,5 +1,6 @@
 #include "NativeHud.h"
 #include "MusicData.h"
+#include "MusicGrouping.h"
 #include "ProviderRegistry.h"
 #include <QPointer>
 #include <QUrl>
@@ -399,8 +400,10 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         ++m_searchGeneration;
         listOffset = 0;
         resetResultViews();
+        music.setGroupView({}, {}, modal == "saved" ? musicCollection : 0);
         activeGroup.clear();
         const auto kind = QStringList{"song", "album", "playlist", "artist"}.value(last, "song");
+        groupBy = kind == "song" ? MusicGrouping::normalize(groupBy, music.isLocal()) : QStringLiteral("none");
         const auto text = query.isEmpty() ? music.keyword : query;
         if (text.isEmpty()) {
             music.searchKind = kind;
@@ -410,7 +413,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
     } else if (name == "group") {
         music.setGroupView({}, {}, modal == "saved" ? musicCollection : 0);
         ++m_searchGeneration;
-        groupBy = QStringList{"none", "artist", "album"}.value(last, "none");
+        groupBy = MusicGrouping::keyAt(last, music.isLocal());
         activeGroup.clear();
         listOffset = 0;
         resetResultViews();
@@ -464,9 +467,15 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         if (last < 0 || last >= 5 || !music.laneVisible(last)) {
             return;
         }
+        music.setGroupView({}, {}, modal == "saved" ? musicCollection : 0);
         activeGroup.clear();
         ++m_searchGeneration;
         musicCollection = last;
+        const bool targetSongs =
+            std::any_of(music.lists[last].cbegin(), music.lists[last].cend(), [](const QJsonValue &value) {
+                return value.toObject()["kind"].toString() == "song";
+            });
+        groupBy = targetSongs ? MusicGrouping::normalize(groupBy, music.isLocal()) : QStringLiteral("none");
         listOffset = 0;
         resetResultViews();
         if (music.lists[last].isEmpty() && music.hasMore[last]) {

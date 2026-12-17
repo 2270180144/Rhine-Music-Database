@@ -3,6 +3,7 @@
 #include "fg/FgConfig.h"
 #include "GraphicsBackend.h"
 #include "NativeHud.h"
+#include "MusicGrouping.h"
 #include "ArchiveKeyboard.h"
 #include "AudioCacheCard.h"
 #include "UiSoundFeedback.h"
@@ -368,6 +369,9 @@ void NativeHud::openModal(QString kind, bool returning) {
     discoverScroll = 0;
     pluginMarketScroll = 0;
     pluginInstalledScroll = 0;
+    if (!activeGroup.isEmpty()) {
+        m_music->setGroupView({}, {}, modal == "saved" ? musicCollection : 0);
+    }
     activeGroup.clear();
     artistTab = "songs";
     categoryPicker = false;
@@ -506,6 +510,9 @@ void NativeHud::setQuery(QString value, bool submit) {
     query = value;
     listOffset = 0;
     resetResultViews();
+    if (!activeGroup.isEmpty()) {
+        m_music->setGroupView({}, {}, modal == "saved" ? musicCollection : 0);
+    }
     activeGroup.clear();
     const auto token = ++m_searchGeneration;
     if (modal == "search") {
@@ -901,13 +908,23 @@ QVector<NativeHud::Row> NativeHud::rows(int lane) {
         QVector<Row> groups;
         QVector<QVector<Row>> entries;
         QHash<QString, int> indices;
+        const auto numberLabel = [](const QJsonValue &input) {
+            auto raw = input.isDouble() ? QString::number(input.toInt()) : input.toString().trimmed();
+            const auto slash = raw.indexOf('/');
+            if (slash >= 0) {
+                raw = raw.left(slash).trimmed();
+            }
+            bool ok = false;
+            const int number = raw.toInt(&ok);
+            return ok && number > 0 ? QString::number(number).rightJustified(2, QLatin1Char('0')) : QString();
+        };
         for (const auto &row : values) {
             const auto value = row.value;
             if (value["kind"] != "song") {
                 continue;
             }
             QVector<QPair<QString, QString>> labels;
-            if (groupBy == "artist") {
+            if (grouping == "artist") {
                 for (const auto &entry : value["artists"].toArray()) {
                     const auto artist = entry.toObject();
                     const auto id = artist["id"].toString();
@@ -918,11 +935,36 @@ QVector<NativeHud::Row> NativeHud::rows(int lane) {
                     auto name = value["artist"].toString();
                     labels.append({"name:" + name, name.isEmpty() ? "未知歌手" : name});
                 }
-            } else {
+            } else if (grouping == "album") {
                 const auto id = value["albumID"].toString();
                 const auto album = value["album"].toString();
                 labels.append({id.isEmpty() ? "album-name:" + album : "album:" + id,
                                album.isEmpty() ? "未知专辑" : album});
+            } else if (grouping == "year") {
+                auto year = value["date"].toString().trimmed();
+                if (year.size() >= 4) {
+                    bool ok = false;
+                    const int parsed = year.left(4).toInt(&ok);
+                    year = ok && parsed > 0 ? year.left(4) : QString();
+                } else {
+                    year.clear();
+                }
+                labels.append({year.isEmpty() ? QStringLiteral("year:unknown") : "year:" + year,
+                               year.isEmpty() ? QStringLiteral("未知年份") : year});
+            } else if (grouping == "genre") {
+                const auto genre = value["genre"].toString().trimmed();
+                labels.append({genre.isEmpty() ? QStringLiteral("genre:unknown") : "genre:" + genre,
+                               genre.isEmpty() ? QStringLiteral("未知流派") : genre});
+            } else {
+                const auto track = grouping == "track";
+                auto number = numberLabel(value[track ? "trackNumber" : "discNumber"]);
+                if (number.isEmpty()) {
+                    number = numberLabel(value[track ? "track" : "disc"]);
+                }
+                const auto prefix = track ? QStringLiteral("track") : QStringLiteral("disc");
+                labels.append({number.isEmpty() ? prefix + ":unknown" : prefix + ":" + number,
+                               number.isEmpty() ? (track ? QStringLiteral("未知音轨") : QStringLiteral("未知碟号"))
+                                                : number});
             }
             QSet<QString> seen;
             for (const auto &[label, title] : labels) {
@@ -1862,6 +1904,7 @@ void NativeHud::action(QString value) {
             commentsMode = false;
             music.comments.clear();
             ++m_searchGeneration;
+            music.setGroupView({}, {}, modal == "saved" ? musicCollection : 0);
             activeGroup.clear();
             query.clear();
             listOffset = 0;
@@ -1869,6 +1912,7 @@ void NativeHud::action(QString value) {
             trackOffset = 0;
             albumScrollPx = 0;
             music.switchProvider(provider);
+            groupBy = MusicGrouping::normalize(groupBy, music.isLocal());
         }
         return;
     }

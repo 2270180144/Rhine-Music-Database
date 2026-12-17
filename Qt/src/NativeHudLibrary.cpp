@@ -1,4 +1,5 @@
 #include "NativeHud.h"
+#include "MusicGrouping.h"
 #include "DiscoverArtwork.h"
 #include "HudScroll.h"
 #include "ProviderRegistry.h"
@@ -171,29 +172,32 @@ void NativeHud::libraryToolbar(double x, double y, double width) {
         std::any_of(m_music->lists[lane].cbegin(), m_music->lists[lane].cend(),
                     [](const QJsonValue &value) { return value.toObject()["kind"].toString() == "song"; });
     if (songs) {
-        const QStringList labels{"原序", "歌手分组", "专辑分组"};
-        const QStringList keys{"none", "artist", "album"};
+        const auto modes = MusicGrouping::modes(m_music->isLocal());
         QVector<double> widths;
-        double total = 0;
-        for (const auto &label : labels) {
-            const auto labelWidth = std::max(38., m_glyphs->width(label, 13, "demibold"));
+        double labelTotal = 0;
+        for (const auto &mode : modes) {
+            const auto labelWidth = std::max(38., m_glyphs->width(mode.label, 13, "demibold"));
             widths.append(labelWidth);
-            total += labelWidth;
+            labelTotal += labelWidth;
         }
-        total += 20 * (labels.size() - 1);
-        double sortX = x + width - LibraryInset - total;
+        const double sortRight = x + width - LibraryInset;
+        const double fitGap = modes.size() > 1
+                                  ? (sortRight - cursor - 24 - labelTotal) / (modes.size() - 1)
+                                  : 20.;
+        const double gap = std::clamp(fitGap, 8., 20.);
+        double sortX = sortRight - labelTotal - gap * (modes.size() - 1);
         fill(sortX - 16, y + LibraryTabTop + 6, 1, LibraryTabHeight - 12, faintInk(ink(), 0.18));
-        for (int index = 0; index < labels.size(); ++index) {
-            const auto label = labels.at(index);
-            const bool active = groupBy == keys.at(index);
+        for (int index = 0; index < modes.size(); ++index) {
+            const auto &mode = modes.at(index);
+            const bool active = groupBy == mode.key;
             hit(sortX - 4, y + LibraryTabTop, widths.at(index) + 8, LibraryTabHeight,
-                "music:group:" + QString::number(index), label);
-            text(label, sortX, y + LibraryTabTop + 15, 13, active ? "demibold" : "regular", 0,
+                "music:group:" + QString::number(index), mode.label);
+            text(mode.label, sortX, y + LibraryTabTop + 15, 13, active ? "demibold" : "regular", 0,
                  active ? ink() : muted);
             if (active) {
                 fill(sortX, y + LibraryTabTop + LibraryTabHeight - 2, widths.at(index), 2, gold);
             }
-            sortX += widths.at(index) + 20;
+            sortX += widths.at(index) + gap;
         }
     }
 

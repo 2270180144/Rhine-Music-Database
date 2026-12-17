@@ -33,6 +33,19 @@ QString normalizedPath(const QString &path) {
 QString string(const TagLib::String &value) {
     return QString::fromUtf8(value.toCString(true));
 }
+QString normalizedNumber(const QString &raw) {
+    auto value = raw.trimmed();
+    const auto slash = value.indexOf('/');
+    if (slash >= 0) {
+        value = value.left(slash).trimmed();
+    }
+    bool ok = false;
+    const int number = value.toInt(&ok);
+    if (!ok || number <= 0) {
+        return {};
+    }
+    return QString::number(number).rightJustified(2, QLatin1Char('0'));
+}
 struct IgnoreRule {
     QString base;
     QRegularExpression expression;
@@ -192,6 +205,20 @@ QJsonObject readTrack(const QFileInfo &file, const QString &cover, const QString
                       {"fingerprint", fingerprint(file, cover)},
                       {"date", tag && tag->year() ? QString::number(tag->year()) : QString()}};
     const auto tags = reference.properties();
+    auto genre = tags.contains("GENRE") ? string(tags.value("GENRE").toString()).trimmed() : QString();
+    if (genre.isEmpty() && tag) {
+        genre = string(tag->genre()).trimmed();
+    }
+    auto trackNumber =
+        normalizedNumber(tags.contains("TRACKNUMBER") ? string(tags.value("TRACKNUMBER").toString()) : QString());
+    if (trackNumber.isEmpty() && tag && tag->track() > 0) {
+        trackNumber = normalizedNumber(QString::number(tag->track()));
+    }
+    const auto discNumber =
+        normalizedNumber(tags.contains("DISCNUMBER") ? string(tags.value("DISCNUMBER").toString()) : QString());
+    track["genre"] = genre;
+    track["trackNumber"] = trackNumber;
+    track["discNumber"] = discNumber;
     const auto albumArtist =
         tags.contains("ALBUMARTIST") ? string(tags.value("ALBUMARTIST").toString()) : artist;
     track["albumID"] = digest((album + '\n' + albumArtist).toUtf8());
@@ -283,7 +310,10 @@ ScanResult scanRoots(const QJsonArray &roots, const QJsonArray &previous, const 
         }
         const auto cover = folderCovers.value(directory);
         const auto cached = old.value(path);
-        if (!cached.isEmpty() && cached["fingerprint"] == fingerprint(file, cover) &&
+        // 旧版索引缺少分组字段，已解析但没有标签的曲目则保留空字符串。
+        const bool hasGroupTags = cached["genre"].isString() && cached["trackNumber"].isString() &&
+                                  cached["discNumber"].isString();
+        if (hasGroupTags && cached["fingerprint"] == fingerprint(file, cover) &&
             (cached["cover"].toString().isEmpty() ||
              QFileInfo::exists(QUrl(cached["cover"].toString()).toLocalFile()))) {
             songs.append(cached);

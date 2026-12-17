@@ -1272,6 +1272,14 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     }
     mobile["collectionLabels"] = collectionLabels;
     mobile["collectionTitle"] = m_music->columns.value(musicCollection);
+    mobile["groupBy"] = groupBy;
+    mobile["activeGroup"] = activeGroup;
+    mobile["localMusic"] = m_music->isLocal();
+    const bool showGroupingPage = modal == "saved" && !m_responsive.savedOverview();
+    mobile["showGrouping"] =
+        showGroupingPage &&
+        std::any_of(m_music->lists[musicCollection].cbegin(), m_music->lists[musicCollection].cend(),
+                    [](const QJsonValue &value) { return value.toObject()["kind"].toString() == "song"; });
     mobile["provider"] = m_music->provider;
     mobile["playingProvider"] = m_music->player.current.value("provider").toString();
     mobile["canCreatePlaylist"] = m_music->editable();
