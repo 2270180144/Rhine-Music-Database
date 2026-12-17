@@ -1443,7 +1443,7 @@ int Engine::frameIntervalMs() const {
 }
 
 void Engine::sendLoginCode(QString phone) {
-    if (app->hud.modal == "login" && app->music.loginMethod == "phone") {
+    if (app->hud.modal == "login" && app->music.isSmsLogin()) {
         app->music.sendLoginCode(phone);
         wake();
     }

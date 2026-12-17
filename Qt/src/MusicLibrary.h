@@ -212,6 +212,7 @@ class MusicLibrary : public QObject {
     void reloadPluginState();
     void restoreAccount(Completion done = {}, bool bypassCache = false);
     void restoreIdentityName();
+    bool isSmsLogin() const;
     void startLogin();
     void cancelLogin(Completion done = {});
     void sendLoginCode(QString phone);

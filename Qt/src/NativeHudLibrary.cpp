@@ -326,9 +326,8 @@ void NativeHud::loginPanel(double x, double y, double width) {
         button(label, x + 53 + index * 145, methodsY, 140, 35, "music:login-method:" + method, 13);
     }
     const auto methodDescriptor = registry.loginMethod(music.provider, music.loginMethod);
-    const bool qrLogin = methodDescriptor["type"].toString() == "qr" ||
-                         QStringList{"qr", "wechat"}.contains(music.loginMethod);
-    if (qrLogin) {
+    const auto type = methodDescriptor["type"].toString();
+    if (type == "qr" || (type.isEmpty() && (music.loginMethod == "qr" || music.loginMethod == "wechat"))) {
         const double qrSize = stackedRows ? 220. : 240.;
         const double qrY = stackedRows ? y + 298. : y + 260.;
         const double noticeY = stackedRows ? y + 528. : y + 520.;

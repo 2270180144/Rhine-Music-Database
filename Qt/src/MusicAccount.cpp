@@ -42,7 +42,16 @@ QString loginFailureMessage(const QString &provider, const QJsonObject &details)
     return QStringLiteral("登录失败，请稍后重试");
 }
 
-QJsonObject smsLoginMethod(const QString &provider) {
+bool isSmsMethod(const QJsonObject &method, const QString &id) {
+    const auto type = method["type"].toString();
+    return type == "sms" || (type.isEmpty() && id == "phone");
+}
+
+QJsonObject smsLoginMethod(const QString &provider, const QString &selected) {
+    const auto current = ProviderRegistry::instance().loginMethod(provider, selected);
+    if (isSmsMethod(current, selected)) {
+        return current;
+    }
     for (const auto &value : ProviderRegistry::instance().loginMethods(provider)) {
         const auto method = value.toObject();
         if (method["type"].toString() == "sms") {
@@ -454,6 +463,10 @@ void MusicLibrary::cancelLogin(Completion done) {
     });
 }
 
+bool MusicLibrary::isSmsLogin() const {
+    return isSmsMethod(ProviderRegistry::instance().loginMethod(provider, loginMethod), loginMethod);
+}
+
 int MusicLibrary::smsRetrySeconds() const {
     const auto remaining = m_smsRetryAtMs - QDateTime::currentMSecsSinceEpoch();
     return int(std::max(qint64(0), (remaining + 999) / 1000));
@@ -476,7 +489,7 @@ void MusicLibrary::updateSmsCooldown() {
  * 发送短信验证码
  */
 void MusicLibrary::sendLoginCode(QString phone) {
-    const auto method = smsLoginMethod(provider);
+    const auto method = smsLoginMethod(provider, loginMethod);
     if (method.isEmpty() || accountLoading || smsRetrySeconds() > 0) {
         return;
     }
@@ -510,7 +523,7 @@ void MusicLibrary::sendLoginCode(QString phone) {
 
 /** 手机号验证码登录 */
 void MusicLibrary::captchaLogin(QString phone, QString captcha) {
-    const auto method = smsLoginMethod(provider);
+    const auto method = smsLoginMethod(provider, loginMethod);
     if (method.isEmpty() || accountLoading) {
         return;
     }
@@ -616,7 +629,7 @@ void MusicLibrary::confirmLogin(quint64 token, bool captcha) {
 }
 
 void MusicLibrary::startLogin() {
-    if (isLocal() || isSiren()) {
+    if (isLocal() || isSiren() || isSmsLogin()) {
         return;
     }
     if (!canRegenerateLogin()) {
