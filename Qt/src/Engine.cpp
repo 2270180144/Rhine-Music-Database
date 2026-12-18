@@ -4414,11 +4414,30 @@ int Engine::selfTest() {
             qCritical() << "Return and extraction did not settle";
             return false;
         }
-        const auto queueCell = selectedCell();
+        const int queueColumn = music.archiveColumnPosition();
         music.discover->items = {discoveredSong};
         probe.action("discover:item:0");
-        if (!checkSpine(discoveredSong) || selectedCell()["lane"] == queueCell["lane"] ||
-            !probe.m_frame.value("returningMusicKeys").toArray().contains(nextSong["key"])) {
+        const bool discoveryMoved = checkSpine(discoveredSong) && [&] {
+            if (music.archiveColumnPosition() == queueColumn ||
+                !probe.m_frame.value("returningMusicKeys").toArray().contains(nextSong["key"])) {
+                return false;
+            }
+            const int discoveryLane = selectedCell()["lane"].toInt();
+            const qsizetype focusedSpine = probe.m_frame.value("archiveSpineFocus").toInt(-1);
+            const auto spines = probe.m_frame.value("archiveSpines").toArray();
+            const auto spineIds = probe.scene.drawBuffers.value(ArchiveSpineDrawId).ids;
+            bool sawQueuedSpine = false;
+            for (qsizetype i = 0; i < spines.size() && i < spineIds.size(); ++i) {
+                if (i != focusedSpine && spines.at(i).toObject().value("key") == nextSong["key"]) {
+                    if (qint16(spineIds.at(i) >> 16) == discoveryLane) {
+                        return false;
+                    }
+                    sawQueuedSpine = true;
+                }
+            }
+            return sawQueuedSpine;
+        }();
+        if (!discoveryMoved) {
             qCritical() << "Discovery did not move to its own rack while returning the queued disc";
             return false;
         }
