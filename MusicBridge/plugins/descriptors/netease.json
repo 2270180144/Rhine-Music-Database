@@ -151,6 +151,10 @@
             {
                 "id": "categories",
                 "label": "分类歌单"
+            },
+            {
+                "id": "history",
+                "label": "历史"
             }
         ]
     },

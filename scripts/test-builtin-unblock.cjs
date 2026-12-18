@@ -37,6 +37,10 @@ test('built-in netease descriptor declares 5-lane library, credentials, and alte
     assert.equal(descriptor.login?.methods?.[1]?.type, 'sms');
     assert.equal(descriptor.operations?.loginSms, true);
     assert.equal(descriptor.operations?.loginSubmit, true);
+    assert.deepEqual(
+        descriptor.discover?.tabs?.map((tab) => tab.id),
+        ['playlists', 'daily', 'charts', 'albums', 'categories', 'history'],
+    );
     for (const pattern of ['*.kuwo.cn', '*.kugou.com', '*.migu.cn', '*.qq.com', '*.126.net']) {
         assert.equal(descriptor.media.alternativeHosts.includes(pattern), true, pattern);
     }
