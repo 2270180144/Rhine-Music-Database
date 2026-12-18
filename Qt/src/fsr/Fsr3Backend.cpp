@@ -6,6 +6,7 @@
 #include <QSize>
 
 #include <cstring>
+#include <exception>
 
 #include <rhi/qrhi.h>
 
@@ -246,6 +247,10 @@ struct Fsr3Backend::Private
     QSize renderSize;
     QSize displaySize;
     bool contextCreated = false;
+    bool failed = false;
+    QRhi *failedRhi = nullptr;
+    QSize failedRenderSize;
+    QSize failedDisplaySize;
     bool reset = true;
 
     float nearPlane = 0.1f;
@@ -310,136 +315,191 @@ bool Fsr3Backend::resize(QRhi *rhi, QSize renderSize, QSize displaySize)
     if (!supported(rhi) || !renderSize.isValid() || !displaySize.isValid())
         return false;
 
-    // FFX 的 Vulkan 计算后端在本项目实测会在 Intel ANV 的 ExecuteGpuJobsVK 里崩溃
-    // （SIGSEGV，栈顶在 libvulkan_intel.so），所以默认不创建它的上下文：FSR3 档位
-    // 改走 RhiScene 里 FSR1 的 EASU/RCAS 片元路径，超分与锐化照常生效，只是没有
-    // 时域累积。需要继续验证 FFX 计算路径时设 RHINE_FSR3_FFX=1。
-    if (rhi->backend() == QRhi::Vulkan && qEnvironmentVariable("RHINE_FSR3_FFX") != "1")
+    // FFX 的 Vulkan 计算后端会在部分驱动（如 Intel ANV）里触发崩溃，DX12 端此前也因
+    // 同库符号碰撞与重复重建泄漏而存在风险。两者的 FSR3 默认均走 RhiScene 里 FSR1 的
+    // EASU/RCAS 片元路径，超分与锐化照常生效；需要显式验证 FFX 计算路径时设 RHINE_FSR3_FFX=1。
+    if ((rhi->backend() == QRhi::Vulkan || rhi->backend() == QRhi::D3D12)
+        && qEnvironmentVariable("RHINE_FSR3_FFX") != "1")
         return false;
 
     if (d->contextCreated && d->rhi == rhi && d->renderSize == renderSize && d->displaySize == displaySize)
         return true;
 
+    if (d->failed && d->failedRhi == rhi && d->failedRenderSize == renderSize
+        && d->failedDisplaySize == displaySize)
+        return false;
+
     // Context recreation frees GPU resources, so it must not happen mid-frame. Callers
     // invoke this from the item's resize path, outside the render pass.
     release();
 
-    // 只有"建立后端接口"这一步与后端相关；后面的 context 描述两个后端完全一致。
-    FfxDevice device = nullptr;
+    const auto recordFailure = [&] {
+        d->context = {};
+        d->contextCreated = false;
+        d->rhi = nullptr;
+        d->renderSize = {};
+        d->displaySize = {};
+        d->backendInterface = {};
+        d->scratch.clear();
+        d->scratch.shrink_to_fit();
+        d->failed = true;
+        d->failedRhi = rhi;
+        d->failedRenderSize = renderSize;
+        d->failedDisplaySize = displaySize;
+        d->reset = true;
+    };
+
+    try
+    {
+        // 只有"建立后端接口"这一步与后端相关；后面的 context 描述两个后端完全一致。
+        FfxDevice device = nullptr;
 
 #if defined(RHINE_FSR3_DX12)
-    if (rhi->backend() == QRhi::D3D12)
-    {
-        const auto *handles = static_cast<const QRhiD3D12NativeHandles *>(rhi->nativeHandles());
-        if (!handles || !handles->dev)
-            return false;
-
-        // QRhiD3D12NativeHandles 用 void* 是为了不把 d3d12.h 带进公共头，实际类型是
-        // ID3D12Device*。ffxGetDeviceDX12 只做一次 reinterpret_cast，不接管引用计数。
-        device = ffxGetDeviceDX12(static_cast<ID3D12Device *>(handles->dev));
-        if (!device)
-            return false;
-
-        // DX12 的 scratch 大小与设备无关（Vulkan 那边要按物理设备能力算），单个 context
-        // 就够：Rhine 同时只持有一个 FSR3 实例。
-        const size_t scratchSize = ffxGetScratchMemorySizeDX12(1);
-        d->scratch.assign(scratchSize, 0);
-        if (ffxGetInterfaceDX12(&d->backendInterface, device, d->scratch.data(), d->scratch.size(), 1)
-            != FFX_OK)
+        if (rhi->backend() == QRhi::D3D12)
         {
-            d->backendInterface = {};
-            d->scratch.clear();
-            return false;
+            const auto *handles = static_cast<const QRhiD3D12NativeHandles *>(rhi->nativeHandles());
+            if (!handles || !handles->dev)
+            {
+                recordFailure();
+                return false;
+            }
+
+            // QRhiD3D12NativeHandles 用 void* 是为了不把 d3d12.h 带进公共头，实际类型是
+            // ID3D12Device*。ffxGetDeviceDX12 只做一次 reinterpret_cast，不接管引用计数。
+            device = ffxGetDeviceDX12(static_cast<ID3D12Device *>(handles->dev));
+            if (!device)
+            {
+                recordFailure();
+                return false;
+            }
+
+            // DX12 的 scratch 大小与设备无关（Vulkan 那边要按物理设备能力算），单个 context
+            // 就够：Rhine 同时只持有一个 FSR3 实例。
+            const size_t scratchSize = ffxGetScratchMemorySizeDX12(1);
+            d->scratch.assign(scratchSize, 0);
+            if (ffxGetInterfaceDX12(&d->backendInterface, device, d->scratch.data(), d->scratch.size(), 1)
+                != FFX_OK)
+            {
+                recordFailure();
+                return false;
+            }
         }
-    }
 #endif  // RHINE_FSR3_DX12
 
 #if defined(RHINE_FSR3_VULKAN)
-    if (rhi->backend() == QRhi::Vulkan)
-    {
-        const auto *handles = static_cast<const QRhiVulkanNativeHandles *>(rhi->nativeHandles());
-        if (!handles || handles->dev == VK_NULL_HANDLE || handles->physDev == VK_NULL_HANDLE)
-            return false;
+        if (rhi->backend() == QRhi::Vulkan)
+        {
+            const auto *handles = static_cast<const QRhiVulkanNativeHandles *>(rhi->nativeHandles());
+            if (!handles || handles->dev == VK_NULL_HANDLE || handles->physDev == VK_NULL_HANDLE)
+            {
+                recordFailure();
+                return false;
+            }
 
-        VkDeviceContext deviceContext{};
-        deviceContext.vkDevice = handles->dev;
-        deviceContext.vkPhysicalDevice = handles->physDev;
-        // FFX 的 VK 后端在 vkDeviceProcAddr 为空时会退回它自己的全局变量，而那个变量
-        // 只有定义了 FFX_VK_FUNCTION_LIST 才会被填；本项目没定义，所以它恒为 0，
-        // 进而在 CreateBackendContextVK 里对空指针发一次调用——实测 SIGSEGV。
-        // 所以必须自己保证这里有一个可用的入口，不能指望 Qt 一定填了 inst
-        // （qrhi_platform.h:93 注明 inst 仅用于查询，不保证非空）。
-        PFN_vkGetDeviceProcAddr getDeviceProcAddr = nullptr;
-        if (handles->inst)
-        {
-            getDeviceProcAddr = reinterpret_cast<PFN_vkGetDeviceProcAddr>(
-                handles->inst->getInstanceProcAddr("vkGetDeviceProcAddr"));
-        }
-        if (!getDeviceProcAddr)
-        {
-            // 兜底：从已加载的 Vulkan loader 取全局入口。它是一层跳板，
-            // 对任何由同一个 loader 创建的 VkDevice 都有效。
-            if (const auto symbol = QLibrary::resolve(QStringLiteral("vulkan"), 1, "vkGetDeviceProcAddr"))
-                getDeviceProcAddr = reinterpret_cast<PFN_vkGetDeviceProcAddr>(symbol);
-            else if (const auto fallback = QLibrary::resolve(QStringLiteral("vulkan-1"), "vkGetDeviceProcAddr"))
-                getDeviceProcAddr = reinterpret_cast<PFN_vkGetDeviceProcAddr>(fallback);
-        }
-        if (!getDeviceProcAddr)
-        {
-            qWarning() << "FSR3: 无法解析 vkGetDeviceProcAddr，Vulkan 下跳过 FSR3";
-            return false;
-        }
-        // 交给 FFX 的是映射过的入口：扩展别名查不到时退回核心名字（见文件顶部说明）。
-        g_realGetDeviceProcAddr = getDeviceProcAddr;
-        deviceContext.vkDeviceProcAddr = &fsr3GetDeviceProcAddr;
+            VkDeviceContext deviceContext{};
+            deviceContext.vkDevice = handles->dev;
+            deviceContext.vkPhysicalDevice = handles->physDev;
+            // FFX 的 VK 后端在 vkDeviceProcAddr 为空时会退回它自己的全局变量，而那个变量
+            // 只有定义了 FFX_VK_FUNCTION_LIST 才会被填；本项目没定义，所以它恒为 0，
+            // 进而在 CreateBackendContextVK 里对空指针发一次调用——实测 SIGSEGV。
+            // 所以必须自己保证这里有一个可用的入口，不能指望 Qt 一定填了 inst
+            // （qrhi_platform.h:93 注明 inst 仅用于查询，不保证非空）。
+            PFN_vkGetDeviceProcAddr getDeviceProcAddr = nullptr;
+            if (handles->inst)
+            {
+                getDeviceProcAddr = reinterpret_cast<PFN_vkGetDeviceProcAddr>(
+                    handles->inst->getInstanceProcAddr("vkGetDeviceProcAddr"));
+            }
+            if (!getDeviceProcAddr)
+            {
+                // 兜底：从已加载的 Vulkan loader 取全局入口。它是一层跳板，
+                // 对任何由同一个 loader 创建的 VkDevice 都有效。
+                if (const auto symbol = QLibrary::resolve(QStringLiteral("vulkan"), 1, "vkGetDeviceProcAddr"))
+                    getDeviceProcAddr = reinterpret_cast<PFN_vkGetDeviceProcAddr>(symbol);
+                else if (const auto fallback =
+                             QLibrary::resolve(QStringLiteral("vulkan-1"), "vkGetDeviceProcAddr"))
+                    getDeviceProcAddr = reinterpret_cast<PFN_vkGetDeviceProcAddr>(fallback);
+            }
+            if (!getDeviceProcAddr)
+            {
+                qWarning() << "FSR3: 无法解析 vkGetDeviceProcAddr，Vulkan 下跳过 FSR3";
+                recordFailure();
+                return false;
+            }
+            // 交给 FFX 的是映射过的入口：扩展别名查不到时退回核心名字（见文件顶部说明）。
+            g_realGetDeviceProcAddr = getDeviceProcAddr;
+            deviceContext.vkDeviceProcAddr = &fsr3GetDeviceProcAddr;
 
-        device = ffxGetDeviceVK(&deviceContext);
-        if (!device)
-            return false;
+            device = ffxGetDeviceVK(&deviceContext);
+            if (!device)
+            {
+                recordFailure();
+                return false;
+            }
 
-        const size_t scratchSize = ffxGetScratchMemorySizeVK(handles->physDev, 1);
-        d->scratch.assign(scratchSize, 0);
-        if (ffxGetInterfaceVK(&d->backendInterface, device, d->scratch.data(), d->scratch.size(), 1)
-            != FFX_OK)
-        {
-            d->scratch.clear();
-            return false;
+            const size_t scratchSize = ffxGetScratchMemorySizeVK(handles->physDev, 1);
+            d->scratch.assign(scratchSize, 0);
+            if (ffxGetInterfaceVK(&d->backendInterface, device, d->scratch.data(), d->scratch.size(), 1)
+                != FFX_OK)
+            {
+                recordFailure();
+                return false;
+            }
         }
-    }
 #endif  // RHINE_FSR3_VULKAN
 
-    // supported() 已经保证后端是这两者之一，走到这里说明 nativeHandles() 没给全。
-    if (!device)
-        return false;
+        // supported() 已经保证后端是这两者之一，走到这里说明 nativeHandles() 没给全。
+        if (!device)
+        {
+            recordFailure();
+            return false;
+        }
 
-    FfxFsr3UpscalerContextDescription description{};
-    // 自动曝光关闭：Rhine 自己已经做过色调映射，再叠一层依赖历史的增益会漂。
-    // HDR 标志也必须关：它的含义是"输入颜色是高动态范围"（ffx_fsr3upscaler.h:133），
-    // 而 RhiScene 交给 FSR3 的是 finalFragment 做完 outputColor(aces(...)) 之后的
-    // 显示参考 LDR 数据，开 HDR 会让 FSR3 按 HDR 语义处理 LDR 输入，色调和锐度都偏。
-    // 深度非反向（Matrix::perspective 是标准 OpenGL 式透视，经 clipSpaceCorrMatrix
-    // 之后是 0=near、1=far），速度未叠抖动，所以另外两个标志同样不置位。
-    description.flags = 0;
-    description.maxRenderSize = { quint32(renderSize.width()), quint32(renderSize.height()) };
-    description.maxUpscaleSize = { quint32(displaySize.width()), quint32(displaySize.height()) };
-    description.fpMessage = &fsr3Message;
-    description.backendInterface = d->backendInterface;
+        FfxFsr3UpscalerContextDescription description{};
+        // 自动曝光关闭：Rhine 自己已经做过色调映射，再叠一层依赖历史的增益会漂。
+        // HDR 标志也必须关：它的含义是"输入颜色是高动态范围"（ffx_fsr3upscaler.h:133），
+        // 而 RhiScene 交给 FSR3 的是 finalFragment 做完 outputColor(aces(...)) 之后的
+        // 显示参考 LDR 数据，开 HDR 会让 FSR3 按 HDR 语义处理 LDR 输入，色调和锐度都偏。
+        // 深度非反向（Matrix::perspective 是标准 OpenGL 式透视，经 clipSpaceCorrMatrix
+        // 之后是 0=near、1=far），速度未叠抖动，所以另外两个标志同样不置位。
+        description.flags = 0;
+        description.maxRenderSize = { quint32(renderSize.width()), quint32(renderSize.height()) };
+        description.maxUpscaleSize = { quint32(displaySize.width()), quint32(displaySize.height()) };
+        description.fpMessage = &fsr3Message;
+        description.backendInterface = d->backendInterface;
 
-    const FfxErrorCode result = ffxFsr3UpscalerContextCreate(&d->context, &description);
-    if (result != FFX_OK)
+        const FfxErrorCode result = ffxFsr3UpscalerContextCreate(&d->context, &description);
+        if (result != FFX_OK)
+        {
+            qWarning() << "FSR3: ffxFsr3UpscalerContextCreate failed with" << int(result);
+            recordFailure();
+            return false;
+        }
+
+        d->rhi = rhi;
+        d->renderSize = renderSize;
+        d->displaySize = displaySize;
+        d->contextCreated = true;
+        d->failed = false;
+        d->failedRhi = nullptr;
+        d->failedRenderSize = {};
+        d->failedDisplaySize = {};
+        d->reset = true;
+        return true;
+    }
+    catch (const std::exception &error)
     {
-        qWarning() << "FSR3: ffxFsr3UpscalerContextCreate failed with" << int(result);
-        d->backendInterface = {};
-        d->scratch.clear();
+        // FidelityFX DX12 在 TIF(HRESULT) 失败时会抛出异常，捕获后安全退回 FSR1。
+        qWarning() << "FSR3: resize threw exception:" << error.what();
+        recordFailure();
         return false;
     }
-
-    d->rhi = rhi;
-    d->renderSize = renderSize;
-    d->displaySize = displaySize;
-    d->contextCreated = true;
-    d->reset = true;
-    return true;
+    catch (...)
+    {
+        qWarning() << "FSR3: resize threw unknown exception";
+        recordFailure();
+        return false;
+    }
 #endif
 }
 
@@ -448,7 +508,18 @@ void Fsr3Backend::release()
 #if defined(RHINE_FSR3_VULKAN) || defined(RHINE_FSR3_DX12)
     if (d->contextCreated)
     {
-        ffxFsr3UpscalerContextDestroy(&d->context);
+        try
+        {
+            ffxFsr3UpscalerContextDestroy(&d->context);
+        }
+        catch (const std::exception &error)
+        {
+            qWarning() << "FSR3: ffxFsr3UpscalerContextDestroy threw exception:" << error.what();
+        }
+        catch (...)
+        {
+            qWarning() << "FSR3: ffxFsr3UpscalerContextDestroy threw unknown exception";
+        }
         d->context = {};
     }
     d->backendInterface = {};
@@ -459,6 +530,10 @@ void Fsr3Backend::release()
     d->rhi = nullptr;
     d->renderSize = QSize();
     d->displaySize = QSize();
+    d->failed = false;
+    d->failedRhi = nullptr;
+    d->failedRenderSize = QSize();
+    d->failedDisplaySize = QSize();
     d->reset = true;
 }
 
@@ -514,91 +589,110 @@ bool Fsr3Backend::dispatch(QRhi *rhi, QRhiCommandBuffer *commandBuffer, QRhiText
     FfxResource velocityResource{};
     FfxResource outputResource{};
 
-#if defined(RHINE_FSR3_DX12)
-    if (rhi->backend() == QRhi::D3D12)
+    try
     {
-        const auto *bufferHandles =
-            static_cast<const QRhiD3D12CommandBufferNativeHandles *>(commandBuffer->nativeHandles());
-        if (!bufferHandles || !bufferHandles->commandList)
-            return false;
+#if defined(RHINE_FSR3_DX12)
+        if (rhi->backend() == QRhi::D3D12)
+        {
+            const auto *bufferHandles =
+                static_cast<const QRhiD3D12CommandBufferNativeHandles *>(commandBuffer->nativeHandles());
+            if (!bufferHandles || !bufferHandles->commandList)
+                return false;
 
-        // 这条就是 QRhi 当前正在记录的命令列表（beginExternal/endExternal 之间不会另起
-        // 一条），FSR3 的计算命令按顺序排进本帧，不需要额外的队列或围栏。
-        commandList = ffxGetCommandListDX12(static_cast<ID3D12CommandList *>(bufferHandles->commandList));
-        colorResource = wrapTextureDX12(color, FFX_RESOURCE_USAGE_READ_ONLY, L"Rhine.Fsr3.Color");
-        depthResource = wrapTextureDX12(depth, FFX_RESOURCE_USAGE_DEPTHTARGET, L"Rhine.Fsr3.Depth");
-        velocityResource = wrapTextureDX12(velocity, FFX_RESOURCE_USAGE_READ_ONLY, L"Rhine.Fsr3.Velocity");
-        outputResource = wrapTextureDX12(output, FFX_RESOURCE_USAGE_UAV, L"Rhine.Fsr3.Output");
-    }
+            // 这条就是 QRhi 当前正在记录的命令列表（beginExternal/endExternal 之间不会另起
+            // 一条），FSR3 的计算命令按顺序排进本帧，不需要额外的队列或围栏。
+            commandList = ffxGetCommandListDX12(static_cast<ID3D12CommandList *>(bufferHandles->commandList));
+            colorResource = wrapTextureDX12(color, FFX_RESOURCE_USAGE_READ_ONLY, L"Rhine.Fsr3.Color");
+            depthResource = wrapTextureDX12(depth, FFX_RESOURCE_USAGE_DEPTHTARGET, L"Rhine.Fsr3.Depth");
+            velocityResource = wrapTextureDX12(velocity, FFX_RESOURCE_USAGE_READ_ONLY, L"Rhine.Fsr3.Velocity");
+            outputResource = wrapTextureDX12(output, FFX_RESOURCE_USAGE_UAV, L"Rhine.Fsr3.Output");
+        }
 #endif  // RHINE_FSR3_DX12
 
 #if defined(RHINE_FSR3_VULKAN)
-    if (rhi->backend() == QRhi::Vulkan)
-    {
-        const auto *bufferHandles =
-            static_cast<const QRhiVulkanCommandBufferNativeHandles *>(commandBuffer->nativeHandles());
-        if (!bufferHandles || bufferHandles->commandBuffer == VK_NULL_HANDLE)
-            return false;
+        if (rhi->backend() == QRhi::Vulkan)
+        {
+            const auto *bufferHandles =
+                static_cast<const QRhiVulkanCommandBufferNativeHandles *>(commandBuffer->nativeHandles());
+            if (!bufferHandles || bufferHandles->commandBuffer == VK_NULL_HANDLE)
+                return false;
 
-        commandList = ffxGetCommandListVK(bufferHandles->commandBuffer);
-        colorResource = wrapTexture(color, FFX_RESOURCE_USAGE_READ_ONLY, L"Rhine.Fsr3.Color",
-                                    currentVkState(color));
-        depthResource = wrapTexture(depth, FFX_RESOURCE_USAGE_DEPTHTARGET, L"Rhine.Fsr3.Depth",
-                                    currentVkState(depth));
-        velocityResource = wrapTexture(velocity, FFX_RESOURCE_USAGE_READ_ONLY, L"Rhine.Fsr3.Velocity",
-                                       currentVkState(velocity));
-        outputResource = wrapTexture(output, FFX_RESOURCE_USAGE_UAV, L"Rhine.Fsr3.Output",
-                                     currentVkState(output));
-    }
+            commandList = ffxGetCommandListVK(bufferHandles->commandBuffer);
+            colorResource = wrapTexture(color, FFX_RESOURCE_USAGE_READ_ONLY, L"Rhine.Fsr3.Color",
+                                        currentVkState(color));
+            depthResource = wrapTexture(depth, FFX_RESOURCE_USAGE_DEPTHTARGET, L"Rhine.Fsr3.Depth",
+                                        currentVkState(depth));
+            velocityResource = wrapTexture(velocity, FFX_RESOURCE_USAGE_READ_ONLY, L"Rhine.Fsr3.Velocity",
+                                           currentVkState(velocity));
+            outputResource = wrapTexture(output, FFX_RESOURCE_USAGE_UAV, L"Rhine.Fsr3.Output",
+                                         currentVkState(output));
+        }
 #endif  // RHINE_FSR3_VULKAN
 
-    // 纹理拿不到原生句柄时（nativeTexture() 返回空）FSR3 会收到空资源，放弃这一帧。
-    if (!commandList || !colorResource.resource || !depthResource.resource || !velocityResource.resource
-        || !outputResource.resource)
-        return false;
+        // 纹理拿不到原生句柄时（nativeTexture() 返回空）FSR3 会收到空资源，放弃这一帧。
+        if (!commandList || !colorResource.resource || !depthResource.resource || !velocityResource.resource
+            || !outputResource.resource)
+            return false;
 
-    FfxFsr3UpscalerDispatchDescription description{};
-    description.commandList = commandList;
-    description.color = colorResource;
-    description.depth = depthResource;
-    description.motionVectors = velocityResource;
-    description.output = outputResource;
+        FfxFsr3UpscalerDispatchDescription description{};
+        description.commandList = commandList;
+        description.color = colorResource;
+        description.depth = depthResource;
+        description.motionVectors = velocityResource;
+        description.output = outputResource;
 
-    description.jitterOffset = { d->jitterX, d->jitterY };
-    // Rhine's velocity pass writes normalised device coordinates, so scaling by the render
-    // extent converts to the pixel deltas FSR3 expects.
-    description.motionVectorScale = { float(d->renderSize.width()), float(d->renderSize.height()) };
-    description.renderSize = { quint32(d->renderSize.width()), quint32(d->renderSize.height()) };
-    description.upscaleSize = { quint32(d->displaySize.width()), quint32(d->displaySize.height()) };
-    // sharpness 在 dispatch 描述里，逐帧生效，不需要重建 context。
-    // 语义以 ffx_fsr3upscaler.h 为准：0 = 不额外锐化，1 = 最强锐化（与 FSR1 RCAS 的"档"相反）。
-    const int sharpnessPercent = qEnvironmentVariableIsEmpty("RHINE_FSR_SHARPNESS")
-                                     ? 50
-                                     : qBound(0, qEnvironmentVariableIntValue("RHINE_FSR_SHARPNESS"), 100);
-    // 与 FSR1 RCAS 同一条规则：放大倍数越高，锐化越容易在边缘留下亮环与散点，
-    // 所以按实际放大倍率（renderSize -> displaySize）衰减有效强度。
-    const int effectiveSharpness =
-        RhineFsr::effectiveSharpnessPercent(sharpnessPercent, d->renderSize, d->displaySize);
-    description.enableSharpening = effectiveSharpness > 0;
-    description.sharpness = float(effectiveSharpness) / 100.f;
-    description.frameTimeDelta = d->frameTimeMs;
-    description.preExposure = 1.0f;
-    description.reset = d->reset;
-    description.cameraNear = d->nearPlane;
-    description.cameraFar = d->farPlane;
-    // 这个字段只有 frame interpolation 与 FSR2 会读（见 ffx_frameinterpolation.cpp:792、
-    // ffx_fsr2.cpp:314），FSR3 upscaler 不消费它，所以不必为此把 FOV 从投影矩阵一路传进来。
-    // 保留 1.0 只是为了满足 FSR2 风格的 "> 0 且 <= PI" 校验，免得将来接 FG 时被静默拒绝。
-    description.cameraFovAngleVertical = 1.0f;
-    description.viewSpaceToMetersFactor = 1.0f;
+        description.jitterOffset = { d->jitterX, d->jitterY };
+        // Rhine's velocity pass writes normalised device coordinates, so scaling by the render
+        // extent converts to the pixel deltas FSR3 expects.
+        description.motionVectorScale = { float(d->renderSize.width()), float(d->renderSize.height()) };
+        description.renderSize = { quint32(d->renderSize.width()), quint32(d->renderSize.height()) };
+        description.upscaleSize = { quint32(d->displaySize.width()), quint32(d->displaySize.height()) };
+        // sharpness 在 dispatch 描述里，逐帧生效，不需要重建 context。
+        // 语义以 ffx_fsr3upscaler.h 为准：0 = 不额外锐化，1 = 最强锐化（与 FSR1 RCAS 的"档"相反）。
+        const int sharpnessPercent = qEnvironmentVariableIsEmpty("RHINE_FSR_SHARPNESS")
+                                         ? 50
+                                         : qBound(0, qEnvironmentVariableIntValue("RHINE_FSR_SHARPNESS"), 100);
+        // 与 FSR1 RCAS 同一条规则：放大倍数越高，锐化越容易在边缘留下亮环与散点，
+        // 所以按实际放大倍率（renderSize -> displaySize）衰减有效强度。
+        const int effectiveSharpness =
+            RhineFsr::effectiveSharpnessPercent(sharpnessPercent, d->renderSize, d->displaySize);
+        description.enableSharpening = effectiveSharpness > 0;
+        description.sharpness = float(effectiveSharpness) / 100.f;
+        description.frameTimeDelta = d->frameTimeMs;
+        description.preExposure = 1.0f;
+        description.reset = d->reset;
+        description.cameraNear = d->nearPlane;
+        description.cameraFar = d->farPlane;
+        // 这个字段只有 frame interpolation 与 FSR2 会读（见 ffx_frameinterpolation.cpp:792、
+        // ffx_fsr2.cpp:314），FSR3 upscaler 不消费它，所以不必为此把 FOV 从投影矩阵一路传进来。
+        // 保留 1.0 只是为了满足 FSR2 风格的 "> 0 且 <= PI" 校验，免得将来接 FG 时被静默拒绝。
+        description.cameraFovAngleVertical = 1.0f;
+        description.viewSpaceToMetersFactor = 1.0f;
 
-    const FfxErrorCode result = ffxFsr3UpscalerContextDispatch(&d->context, &description);
-    d->reset = false;
-    if (result != FFX_OK)
-    {
-        qWarning() << "FSR3: dispatch failed with" << int(result);
-        return false;
+        const FfxErrorCode result = ffxFsr3UpscalerContextDispatch(&d->context, &description);
+        d->reset = false;
+        if (result != FFX_OK)
+        {
+            qWarning() << "FSR3: dispatch failed with" << int(result);
+            return false;
+        }
+        return true;
     }
-    return true;
+    catch (const std::exception &error)
+    {
+        qWarning() << "FSR3: dispatch threw exception:" << error.what();
+    }
+    catch (...)
+    {
+        qWarning() << "FSR3: dispatch threw unknown exception";
+    }
+    const QSize failedRender = d->renderSize;
+    const QSize failedDisplay = d->displaySize;
+    release();
+    d->failed = true;
+    d->failedRhi = rhi;
+    d->failedRenderSize = failedRender;
+    d->failedDisplaySize = failedDisplay;
+    return false;
 #endif
 }

@@ -142,7 +142,8 @@ ScenePostProcess::Target ScenePostProcess::target(QSize size, QRhiTexture::Forma
 void ScenePostProcess::prepare(QSize render, QSize display, const QJsonObject &frame) {
     CrashRenderScope diagnosticScope("postprocess.prepare");
     const auto mode = effectiveMode().aaMode;
-    if (m_mode != mode || m_renderSize != render || m_displaySize != display) {
+    const bool targetsChanged = m_mode != mode || m_renderSize != render || m_displaySize != display;
+    if (targetsChanged) {
         CrashDiagnostics::setRenderContext(rhi, render, display, mode);
         {
             CrashRenderScope releaseScope("postprocess.release");
@@ -184,34 +185,41 @@ void ScenePostProcess::prepare(QSize render, QSize display, const QJsonObject &f
     }
     const bool computeFsr = isFsr(mode) && mode != "fsr1";
     if (computeFsr) {
-        if (!m_fsr) {
+        const bool created = !m_fsr;
+        if (created) {
             CrashRenderScope initializeScope("fsr.initialize");
             m_fsr = std::make_unique<Fsr3Backend>();
         }
-        const float milliseconds = m_clock.isValid() ? float(m_clock.nsecsElapsed()) / 1e6f : 16.6667f;
-        m_clock.start();
-        const auto projection = frame["projection"].toArray();
-        if (projection.size() == 16) {
-            const float c = float(projection[10].toDouble());
-            const float translation = float(projection[14].toDouble());
-            if (std::abs(c - 1.f) > 1e-6f && std::abs(c + 1.f) > 1e-6f) {
-                m_fsr->setCamera(translation / (c - 1.f), translation / (c + 1.f), milliseconds);
+        // 只在创建、尺寸/模式变更或 RHI 切换时尝试重建一次，避免后端失败后每帧重试导致卡顿与泄漏。
+        const bool needsResize = created || targetsChanged || m_fsrRhi != rhi;
+        if (needsResize || m_fsr->available()) {
+            const float milliseconds = m_clock.isValid() ? float(m_clock.nsecsElapsed()) / 1e6f : 16.6667f;
+            m_clock.start();
+            const auto projection = frame["projection"].toArray();
+            if (projection.size() == 16) {
+                const float c = float(projection[10].toDouble());
+                const float translation = float(projection[14].toDouble());
+                if (std::abs(c - 1.f) > 1e-6f && std::abs(c + 1.f) > 1e-6f) {
+                    m_fsr->setCamera(translation / (c - 1.f), translation / (c + 1.f), milliseconds);
+                }
+            }
+            const auto jitter = frame["jitter"].toArray();
+            // 投影偏移与 FSR 采样位置使用相反符号；无抖动时显式清零。
+            const float jitterX = jitter.size() == 2 ? float(-jitter[0].toDouble()) : 0.f;
+            const float jitterY = jitter.size() == 2 ? float(-jitter[1].toDouble()) : 0.f;
+            m_fsr->setJitter(jitterX, jitterY);
+            if (frame["temporalReset"].toBool()) {
+                m_fsr->requestReset();
             }
         }
-        const auto jitter = frame["jitter"].toArray();
-        // 投影偏移与 FSR 采样位置使用相反符号；无抖动时显式清零。
-        const float jitterX = jitter.size() == 2 ? float(-jitter[0].toDouble()) : 0.f;
-        const float jitterY = jitter.size() == 2 ? float(-jitter[1].toDouble()) : 0.f;
-        m_fsr->setJitter(jitterX, jitterY);
-        if (frame["temporalReset"].toBool()) {
-            m_fsr->requestReset();
-        }
-        {
+        if (needsResize) {
             CrashRenderScope resizeScope("fsr.resize");
+            m_fsrRhi = rhi;
             m_fsr->resize(rhi, render, display);
         }
     } else if (m_fsr) {
         m_fsr.reset();
+        m_fsrRhi = nullptr;
         m_clock.invalidate();
         if (m_fsrEngine == "fsr3") {
             // 超采样暂停 FSR 后，恢复时须等计算后端重新可用才启用相机抖动。

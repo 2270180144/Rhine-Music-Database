@@ -638,10 +638,23 @@ if(WIN32 AND RHINE_ENABLE_D3D12_BACKEND)
         # ffx_dx12.cpp(345): error C2664: 'LoadLibraryA': cannot convert argument 1 from 'const wchar_t *' to
         # 'LPCSTR' —— 没有 UNICODE 时 LoadLibrary 展开成 LoadLibraryA，而该处传的是宽字符路径。 我们的 _rhine_ffx_configure_target()
         # 只覆盖了自己创建的那几个 target，dx12 后端是 add_subdirectory 内部建的，没走过它，所以在这里补上。
+        # ffx_backend_vk 与 ffx_backend_dx12_x64 都会编译 ffx_shader_blobs.cpp 与 *_shaderblobs.cpp。
+        # 在同一二进制里同时链接两个静态库时，先链接的 vk 会满足公共查询符号，使 dx12
+        # 拿到 SPIR-V 字节码并在 CreatePipelineDX12 失败（-2147483635 / FFX_ERROR_BACKEND_API_ERROR）。
+        # 这里为 dx12 目标的 8 个共享查询入口加 DX12 后缀，使两套 shader blob 互不遮蔽。
         target_compile_definitions(
             ffx_backend_dx12_${FFX_PLATFORM_NAME}
             PUBLIC UNICODE _UNICODE NOMINMAX
-            PRIVATE _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
+            PRIVATE
+                _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR
+                ffxGetPermutationBlobByIndex=ffxGetPermutationBlobByIndexDX12
+                ffxIsWave64=ffxIsWave64DX12
+                fsr3UpscalerGetPermutationBlobByIndex=fsr3UpscalerGetPermutationBlobByIndexDX12
+                fsr3UpscalerIsWave64=fsr3UpscalerIsWave64DX12
+                frameInterpolationGetPermutationBlobByIndex=frameInterpolationGetPermutationBlobByIndexDX12
+                frameInterpolationIsWave64=frameInterpolationIsWave64DX12
+                opticalflowGetPermutationBlobByIndex=opticalflowGetPermutationBlobByIndexDX12
+                opticalflowIsWave64=opticalflowIsWave64DX12)
         # 置换头由 ffx_shader_permutations_dx12 这个 custom target 生成，它和后端 target 之间只有“后端依赖它”这一条边，没有“它依赖工具”的边。不显式排到
         # ffx_sc/rhine_dxc 之后，并行构建会先跑着色器编译、再等工具出现，直接失败。
         if(TARGET ffx_shader_permutations_dx12)

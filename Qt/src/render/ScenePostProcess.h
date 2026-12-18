@@ -66,6 +66,7 @@ class ScenePostProcess : public SceneResources {
     QHash<QString, QRhiShaderResourceBindings *> m_bindings;
     QHash<QString, QRhiGraphicsPipeline *> m_pipelines;
     std::unique_ptr<Fsr3Backend> m_fsr;
+    QRhi *m_fsrRhi = nullptr;
     QElapsedTimer m_clock;
 };
 } // namespace RhineRender
