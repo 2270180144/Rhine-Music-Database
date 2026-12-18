@@ -245,3 +245,77 @@ test('dispatch handles netease SMS login validation and Set-Cookie forwarding', 
         true,
     );
 });
+
+test('netease loginPoll posts to client/login and maps QR status codes', async (t) => {
+    const { NeteaseAPI } = await import('../MusicBridge/client/netease.mjs');
+    const originalFetch = global.fetch;
+    t.after(() => {
+        global.fetch = originalFetch;
+    });
+
+    const calls = [];
+    const accepted = [];
+    const replies = [
+        { code: 801, message: '等待扫码' },
+        { code: 802, message: '二维码已被扫描' },
+        { code: 803, message: '登录成功' },
+    ];
+    global.fetch = async (url, init) => {
+        calls.push({ url: String(url), method: init.method, body: String(init.body) });
+        const reply = replies.shift();
+        return new Response(JSON.stringify(reply), {
+            status: 200,
+            headers: {
+                'content-type': 'application/json',
+                ...(reply.code === 803
+                    ? { 'set-cookie': 'MUSIC_U=qr-cookie-fixture; Path=/; HttpOnly' }
+                    : {}),
+            },
+        });
+    };
+
+    const api = new NeteaseAPI({
+        host: {
+            cookies: () => ({}),
+            acceptCookies: (value) => accepted.push(value),
+        },
+    });
+
+    const waiting = await api.loginPoll('qr-key');
+    const scanned = await api.loginPoll('qr-key');
+    const confirmed = await api.loginPoll('qr-key');
+
+    assert.equal(waiting.status, 'waiting');
+    assert.equal(waiting.code, 801);
+    assert.equal(scanned.status, 'scanned');
+    assert.equal(scanned.code, 802);
+    assert.equal(confirmed.status, 'confirmed');
+    assert.equal(confirmed.code, 803);
+    assert.equal(calls.length, 3);
+    for (const call of calls) {
+        assert.equal(call.url, 'https://music.163.com/weapi/login/qrcode/client/login');
+        assert.equal(call.method, 'POST');
+        assert.equal(call.body.includes('params='), true);
+        assert.equal(call.body.includes('encSecKey='), true);
+    }
+    assert.equal(accepted.length, 1);
+    assert.equal(accepted[0].includes('MUSIC_U=qr-cookie-fixture'), true);
+
+    global.fetch = async () =>
+        new Response(JSON.stringify({ code: 800, message: '二维码不存在或已过期' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+        });
+    const expired = await api.loginPoll('qr-key');
+    assert.equal(expired.status, 'expired');
+    assert.equal(expired.code, 800);
+
+    global.fetch = async () =>
+        new Response(JSON.stringify({ code: 404, message: '接口未找到！' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+        });
+    const unknown = await api.loginPoll('qr-key');
+    assert.equal(unknown.status, 'unknown');
+    assert.equal(unknown.code, 404);
+});

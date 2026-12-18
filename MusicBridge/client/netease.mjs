@@ -61,7 +61,11 @@ function qrLoginStatus(code) {
     if (code === 801) {
         return 'waiting';
     }
-    return 'expired';
+    if (code === 800) {
+        return 'expired';
+    }
+    // 未知状态不按过期处理，避免接口异常被误报为「二维码已过期」。
+    return 'unknown';
 }
 
 function normalizeArtists(rawList) {
@@ -810,7 +814,9 @@ export class NeteaseAPI {
     }
 
     async loginPoll(token) {
-        const response = await this.fetchJson(`${ORIGIN}/weapi/login/qrcode/client/check`, {
+        // 网易云扫码状态接口为 /weapi/login/qrcode/client/login（不是 client/check）。
+        // 正确接口返回 800=过期、801=等待扫码、802=已扫码、803=登录成功。
+        const response = await this.fetchJson(`${ORIGIN}/weapi/login/qrcode/client/login`, {
             method: 'POST',
             body: new URLSearchParams(weapi({ key: token, type: 1 })).toString(),
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -820,7 +826,7 @@ export class NeteaseAPI {
             }
             throw error;
         });
-        const code = Number(response.code || 800);
+        const code = Number(response.code) || 0;
         return {
             code,
             status: qrLoginStatus(code),
