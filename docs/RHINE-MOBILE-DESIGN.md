@@ -9,7 +9,7 @@
 - 移动设计宽度为 393 pt；`unit = stageWidth / 393`，可用高度为 `1080 / unit`。393 × 852 是参考画布，不是强制屏幕尺寸。
 - 横屏绘制继续走原 `NativeHud`、原卡片、原输入路径；移动排版必须在 `compact()` 分支内。新增共享接口的默认参数必须保留原行为。
 - iPhone 当前固定竖屏，iPad 保持横屏：方向同时由 `InfoIOS.plist.in`、`IOSWindow.mm` 声明。窗口最小宽度放开到 320，便于桌面窗口验证响应式布局；默认窗口尺寸不变。
-- 设置 `CADisableMinimumFrameDurationOnPhone`，让 iPhone ProMotion 设备可以使用屏幕支持的完整帧率（最高 120Hz）；iPad Pro 不依赖该键。`IOSDisplayLink.mm` 在 `QGuiApplication` 之前给 Qt 的 `CADisplayLink` 设置 80–120Hz 请求范围。包审计检查该键存在；高刷只改变系统允许的呈现上限，不改变布局或渲染节拍。
+- 设置 `CADisableMinimumFrameDurationOnPhone`（包审计检查该键存在）；应用全局帧率上限为 60Hz：`IOSDisplayLink.mm` 在 `QGuiApplication` 之前把 Qt 的 `CADisplayLink` 请求范围固定为 60–60Hz，ProMotion 设备同样按 60Hz 调度，高刷不再改变呈现上限，也不改变布局或渲染节拍。
 
 ## 2. 调用链与代码地图
 

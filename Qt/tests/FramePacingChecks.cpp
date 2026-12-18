@@ -175,6 +175,45 @@ void resetClearsState()
     expectAction(pacing.decide(true, false, 0), FramePacingPolicy::Action::Step, "复位后立即可 step");
 }
 
+/** 全局 60 帧上限的纯逻辑：固定 60Hz 网格、等待时长向上取整、只在需要时启用。 */
+void globalFrameCap()
+{
+    using RhineRender::FrameRateLimiter;
+    using RhineRender::GlobalFramePeriodNs;
+    using RhineRender::GlobalFrameRate;
+    check(GlobalFrameRate == 60, "全局帧率上限固定为 60", "60", QString::number(GlobalFrameRate));
+    check(GlobalFramePeriodNs == 16'666'666LL, "帧周期为 1/60 秒", "16666666",
+          QString::number(GlobalFramePeriodNs));
+    check(!RhineRender::GlobalFrameCapRequired(59.94, true), "60Hz + 垂直同步交给呈现侧节流", "false",
+          "true");
+    check(RhineRender::GlobalFrameCapRequired(120.0, true), "120Hz 需要时间闸", "true", "false");
+    check(RhineRender::GlobalFrameCapRequired(165.0, true), "165Hz 需要时间闸", "true", "false");
+    check(RhineRender::GlobalFrameCapRequired(60.0, false), "关闭垂直同步需要时间闸", "true", "false");
+    check(!RhineRender::GlobalFrameCapRequired(0.0, true), "刷新率未知时按 60Hz 处理", "false", "true");
+
+    FrameRateLimiter limiter;
+    check(limiter.waitMs(0) == 0, "首次直接放行", "0", QString::number(limiter.waitMs(0)));
+    limiter.commit(0);
+    check(limiter.nextNs() == GlobalFramePeriodNs, "第一帧后下一格在 1/60s 后", "16666666",
+          QString::number(limiter.nextNs()));
+    check(limiter.waitMs(0) == 17, "刚出过帧需等到下一格", "17", QString::number(limiter.waitMs(0)));
+    check(limiter.waitMs(GlobalFramePeriodNs - 1) == 1, "不足 1ms 向上取整", "1",
+          QString::number(limiter.waitMs(GlobalFramePeriodNs - 1)));
+    check(limiter.waitMs(GlobalFramePeriodNs) == 0, "到点放行", "0",
+          QString::number(limiter.waitMs(GlobalFramePeriodNs)));
+    // 晚一点提交也保持固定网格，不因定时器量化而逐帧漂移。
+    limiter.commit(GlobalFramePeriodNs + 600'000);
+    check(limiter.nextNs() == 2 * GlobalFramePeriodNs, "网格按固定周期推进", "33333332",
+          QString::number(limiter.nextNs()));
+    // 长时间停帧后重新对齐，不追补历史帧。
+    const qint64 resume = 1'000'000'000LL;
+    limiter.commit(resume);
+    check(limiter.nextNs() == resume + GlobalFramePeriodNs, "停帧过久重新对齐", "1016666666",
+          QString::number(limiter.nextNs()));
+    check(limiter.waitMs(resume + 10'000'000) == 7, "剩余 6.67ms 向上取整为 7ms", "7",
+          QString::number(limiter.waitMs(resume + 10'000'000)));
+}
+
 } // namespace
 
 int main()
@@ -187,6 +226,7 @@ int main()
     watchdogForcesStep();
     resourcePublishDoesNotStep();
     resetClearsState();
+    globalFrameCap();
     std::printf("frame pacing: %d 项检查, %d 项失败\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

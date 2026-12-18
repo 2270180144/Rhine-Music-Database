@@ -9,6 +9,7 @@
 #include "../fg/FgCapability.h"
 #include "../fg/FgConfig.h"
 #include "../fg/FgFrameTap.h"
+#include "FramePacingPolicy.h"
 #include "PresentationWindow.h"
 #include "RenderModePolicy.h"
 #include "SceneLayerHost.h"
@@ -32,6 +33,7 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScreen>
 #include <QTimer>
 #include <QWheelEvent>
 #include <QWindow>
@@ -51,6 +53,15 @@ namespace {
 
 // 合成通道的 uniform：clipSpaceCorrMatrix（64）+ params vec4（16）。
 constexpr int kFgUniformSize = 64 + 16;
+
+/// 全局 60 帧上限是否需要时间闸：屏幕刷新率高于 60Hz，或呈现层关闭了垂直同步。
+/// 60Hz + 垂直同步时由交换链 FIFO 节流，不再叠加定时器闸门。
+bool globalFrameCapActive(QWindow *window) {
+    const auto screen = window ? window->screen() : QGuiApplication::primaryScreen();
+    const double refreshRate = screen ? screen->refreshRate() : 60.0;
+    const bool vsyncEnabled = FgConfig::fromEnvironment().vsync;
+    return RhineRender::GlobalFrameCapRequired(refreshRate, vsyncEnabled);
+}
 #ifdef Q_OS_LINUX
 
 // 看门狗：连续跳过这么多步就强制两层重渲一次。按 60Hz 约半秒。
@@ -970,6 +981,23 @@ void PresentationShell::step() {
 #endif
         return;
     }
+
+    // 全局 60 帧上限：高刷屏或关闭垂直同步时，把进入渲染/呈现的步进限制为
+    // 每 1/60s 至多一次。插值帧与真实帧共用同一份预算，保证实际呈现不超过 60 帧。
+    // 闸门放在跳过判定之后：无内容时的 4ms 轮询不受影响，画面变化仍能及时被检查到；
+    // 返回时尚未更新引擎步进/内容代次，下一次不会被误判成没有新内容而丢帧。
+    {
+        const qint64 nowNs = m_stepClock.nsecsElapsed();
+        if (globalFrameCapActive(m_window)) {
+            const int waitMs = m_frameLimiter.waitMs(nowNs);
+            if (waitMs > 0) {
+                scheduleNext(waitMs);
+                return;
+            }
+        }
+        m_frameLimiter.commit(nowNs);
+    }
+
 #ifndef Q_OS_WIN
     m_lastEngineSteps = engineSteps;
 #endif

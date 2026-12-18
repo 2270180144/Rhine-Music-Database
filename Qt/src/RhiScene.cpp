@@ -27,6 +27,7 @@
 #include "render/SceneSyncCache.h"
 #include "render/MotionPass.h"
 #include "render/RenderModePolicy.h"
+#include "render/FramePacingPolicy.h"
 #include "render/RenderPolicy.h"
 #include "render/VulkanResourceProbe.h"
 #include "render/VulkanResourcePolicy.h"
@@ -4960,7 +4961,10 @@ class ItemRenderer : public QQuickRhiItemRenderer {
         const bool generationWanted = renderer->settings.frameGeneration();
         generationBudget.configure(renderer->settings.revision, renderTarget()->pixelSize(), refreshHz);
         const bool generationBudgetExceeded = generationWanted && generationBudget.blocked();
-        if (generationBudgetExceeded) {
+        // 全局 60 帧上限：补帧循环会自己 update() 把窗口推到屏幕刷新率；高刷或关同步时
+        // 关闭补帧，让输出回到引擎的 60Hz 更新节拍（60Hz + 同步时补帧也不会超过 60 帧）。
+        const bool frameCapActive = RhineRender::GlobalFrameCapRequired(refreshHz, renderer->settings.vsync);
+        if (generationBudgetExceeded || frameCapActive) {
             // 仅改变渲染线程的配置副本，释放只服务于插帧的运动矢量与深度附件。
             renderer->settings.interpolation = false;
         }

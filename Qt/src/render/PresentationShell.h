@@ -8,6 +8,7 @@
 #include "PresentationBackend.h"
 #include "PresentationStartupProbe.h"
 #include "FrameGenerator.h"
+#include "FramePacingPolicy.h"
 
 #include <QByteArray>
 #include <QImage>
@@ -243,6 +244,8 @@ class PresentationShell : public QObject {
     // 是仅有的两个"没被分项计时覆盖"的时间块，排障时要能把它们和渲染成本分开看。
     QElapsedTimer m_stepClock;
     qint64 m_stepEndNs = 0;
+    /// 全局 60 帧上限：渲染/呈现步进的时间闸（插值帧与真实帧共用同一网格）。
+    RhineRender::FrameRateLimiter m_frameLimiter;
     /// 插值帧先上屏、真实帧留到下一步：一步只做一次 present。
     bool m_pendingRealFrame = false;
     /// 交换链重建/窗口尺寸变化后必须无条件重画一次（纹理内容已失效）。

@@ -202,12 +202,17 @@ Item {
                                 ctx.fill();
                             }
                         }
-                        FrameAnimation {
+                        // 全局 60 帧上限：FrameAnimation 会按窗口刷新率（高刷屏可到 120/144Hz）
+                        // 重绘频谱；这里改为约 17ms 的定时器，频谱随播放按约 59fps 更新。
+                        Timer {
+                            interval: 17
+                            repeat: true
+                            timerType: Qt.PreciseTimer
                             running: root.visible && rhineMv.playing
                             onTriggered: {
                                 const target = rhineMv.spectrum;
                                 for (let i = 0; i < target.length; ++i)
-                                    wave.displayed[i] = (wave.displayed[i] || 0) + (target[i] - (wave.displayed[i] || 0)) * Math.min(1, frameTime * 14);
+                                    wave.displayed[i] = (wave.displayed[i] || 0) + (target[i] - (wave.displayed[i] || 0)) * Math.min(1, 0.017 * 14);
                                 wave.requestPaint();
                             }
                         }

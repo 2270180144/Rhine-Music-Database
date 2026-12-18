@@ -2,6 +2,53 @@
 #include <QtGlobal>
 
 namespace RhineRender {
+/// 全局帧率上限：所有呈现路径（Engine 节拍、Qt Quick 窗口、PresentationShell、Metal FX、iOS DisplayLink）
+/// 共用同一个目标，输出不超过 60 帧/秒。
+inline constexpr int GlobalFrameRate = 60;
+inline constexpr qint64 GlobalFramePeriodNs = 1'000'000'000LL / GlobalFrameRate;
+
+/// 呈现侧可能超过 60Hz 时才需要时间闸：屏幕刷新率高于 60Hz，或关闭了垂直同步。
+/// 60Hz 且开启垂直同步时，交换链本身已经把输出节流在 60Hz，不再叠加定时器闸门。
+inline bool GlobalFrameCapRequired(double refreshRate, bool vsyncEnabled) {
+    if (!vsyncEnabled) {
+        return true;
+    }
+    return qIsFinite(refreshRate) && refreshRate > 60.5;
+}
+
+/**
+ * 全局 60 帧上限的时间闸：用固定的 1/60s 网格判断下一帧是否到点。
+ * 纯逻辑、不读时钟；调用方真正出帧后 commit(nowNs)，未到点时按 waitMs(nowNs) 安排定时器。
+ * 首次出帧以及停帧超过一个周期后从当前时刻重新起算，不追补历史帧（保证永远不超过 60 帧）。
+ */
+class FrameRateLimiter {
+  public:
+    /// 当前时刻是否可以出帧；未到点时返回至少 1 的等待毫秒数（向上取整）。
+    int waitMs(qint64 nowNs) const {
+        if (m_nextNs <= 0 || nowNs >= m_nextNs) {
+            return 0;
+        }
+        return int((m_nextNs - nowNs + 999'999) / 1'000'000);
+    }
+    /// 记一次真实出帧，把网格推进到下一格；停帧过久时重新对齐到 nowNs + 一个周期。
+    void commit(qint64 nowNs) {
+        if (m_nextNs <= 0 || nowNs - m_nextNs >= GlobalFramePeriodNs) {
+            m_nextNs = nowNs + GlobalFramePeriodNs;
+        } else {
+            m_nextNs += GlobalFramePeriodNs;
+        }
+    }
+    void reset() {
+        m_nextNs = 0;
+    }
+    qint64 nextNs() const {
+        return m_nextNs;
+    }
+
+  private:
+    qint64 m_nextNs = 0;
+};
+
 /**
  * C04：用「发布／消费」序号判断一次完整 step 是否还会被看到。
  *

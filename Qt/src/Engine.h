@@ -552,6 +552,9 @@ class Engine : public QObject {
     // 鼠标滚轮一格的距离，按帧衰减送入，触控板不经过这里。
     double m_wheelRemainingDistance = 0;
     qint64 m_lastTickNs = 0, m_lastInput = 0;
+    /// 全局 60 帧上限：整步节拍的时间闸。只在真正推进整步时 commit，
+    /// pacing Skip / 重试不占用网格，避免与消费反馈互相拖慢。
+    RhineRender::FrameRateLimiter m_frameLimiter;
     // 节拍诊断（RHINE_PACE_DIAG=1）：tick 间隔与 step 耗时的累计量。
     qint64 m_paceEnterNs = 0, m_paceGapSum = 0, m_paceGapMax = 0;
     qint64 m_paceStepSum = 0, m_paceStepMax = 0;

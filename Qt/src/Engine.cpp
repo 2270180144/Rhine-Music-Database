@@ -48,6 +48,8 @@
 #include <QPainter>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QSurfaceFormat>
+#include <QWindow>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QWheelEvent>
@@ -61,6 +63,15 @@ constexpr qint64 ArchiveHoldHintDelayMs = 95;
 constexpr qint64 ArchiveColumnKeyIntervalMs = 240;
 constexpr int ArchiveSwipePlaybackDelayMs = 160;
 constexpr double ArchiveTrackDragPitch = 52.;
+
+/// 全局 60 帧上限是否需要时间闸：屏幕刷新率高于 60Hz，或窗口关闭了垂直同步。
+/// 60Hz + 垂直同步继续交给窗口/呈现侧节流，避免定时器与 vsync 相位叠加造成掉帧。
+bool globalFrameCapActive(QWindow *window) {
+    const auto screen = window ? window->screen() : QGuiApplication::primaryScreen();
+    const double refreshRate = screen ? screen->refreshRate() : 60.0;
+    const bool vsyncEnabled = QSurfaceFormat::defaultFormat().swapInterval() != 0;
+    return RhineRender::GlobalFrameCapRequired(refreshRate, vsyncEnabled);
+}
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
 constexpr qint64 SearchShiftIntervalMs = 450;
 #endif
@@ -1084,6 +1095,16 @@ void Engine::publishHudFrame() {
 }
 void Engine::tick() {
     const qint64 enterNs = clock.nsecsElapsed();
+    // 全局 60 帧上限：高刷屏或关闭垂直同步时，整步节拍也限制在 60Hz 以内。
+    // 距下一次允许出帧还有余量时按剩余时间重排定时器；输入唤醒同样等这一拍，
+    // 保证视觉更新不会越界（最多一个帧周期的输入延迟）。
+    if (globalFrameCapActive(m_window)) {
+        const int waitMs = m_frameLimiter.waitMs(enterNs);
+        if (waitMs > 0) {
+            timer.setInterval(waitMs);
+            return;
+        }
+    }
     if (m_paceEnterNs != 0) {
         const qint64 gap = enterNs - m_paceEnterNs;
         m_paceGapSum += gap;
@@ -1115,7 +1136,9 @@ void Engine::tick() {
         const auto screen = m_window ? m_window->screen() : QGuiApplication::primaryScreen();
         const double refreshRate = screen ? screen->refreshRate() : 60.0;
         const bool validRefreshRate = std::isfinite(refreshRate) && refreshRate >= 1.0;
-        displayPeriodNs = qint64(1e9 / (validRefreshRate ? refreshRate : 60.0));
+        // HUD 节拍同样不超过全局 60 帧上限。
+        const double tickRate = qMin(validRefreshRate ? refreshRate : 60.0, double(RhineRender::GlobalFrameRate));
+        displayPeriodNs = qint64(1e9 / tickRate);
     }
     const quint64 previousSceneRevision = sceneRevision();
     const bool pointerMustRun = !coalescingTrackDrag() && (m_pointerPending || (!compact && m_pressed));
@@ -1162,6 +1185,8 @@ void Engine::tick() {
         return;
     }
 #endif
+    // 只有真正推进整步时才占用全局帧网格；pacing Skip / 毫秒检查的重试不推进网格。
+    m_frameLimiter.commit(enterNs);
     const qint64 simulationNowNs = clock.nsecsElapsed();
     const qint64 elapsedNs = qMax<qint64>(0, simulationNowNs - m_lastTickNs);
     m_animationTime += (bootPlaying ? elapsedNs : qMin<qint64>(elapsedNs, 50'000'000)) / 1e9;
@@ -1198,7 +1223,8 @@ void Engine::tick() {
     ++m_paceTicks;
     m_pacing.noteStep(false);
     m_inputPending = false;
-    // 动态帧间隔：不设固定周期常数，帧率上限完全交给呈现侧（垂直同步/缓冲回收）。
+    // 动态帧间隔：全局 60 帧上限由 tick 顶部的时间闸兜底；其余节奏仍交给呈现侧
+    // （垂直同步/缓冲回收），60Hz + 垂直同步时不再叠加固定周期。
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     // 注意 blockedNs 的口径：它只覆盖 tick() 内部、step() 之外的微秒级开销（指针 flush、
     // 滚轮衰减、energyIdle），**测不到呈现阻塞**——呈现工作在 PresentationShell 的另一个

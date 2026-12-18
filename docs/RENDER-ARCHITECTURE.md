@@ -32,6 +32,7 @@ Windows 的 D3D12 代码默认编入（`RHINE_ENABLE_D3D12_BACKEND` 在 Windows 
     - Linux 与 Apple：有运动消费者时颜色 pass 使用第二颜色附件（单趟 MRT），实例带 `previousModel`；
     - Windows：独立的 `MotionPass`（D32F + RGBA16F），实例不带 `previousModel`。
 - **UI 永远不参与插值**：两种宿主都只对 3D 层做 FG；UI 在合成阶段按显示帧率叠加。
+- **全局帧率上限 60**：屏幕刷新率高于 60Hz 或关闭垂直同步时，`Engine::tick()` 的整步与 `PresentationShell` 的呈现步进都用 1/60s 时间闸限速（插值帧与真实帧共用同一预算）；macOS 在该条件下关闭 MetalFX 补帧，避免渲染线程的 `update()` 自循环把窗口推到高刷；iOS 的 DisplayLink 固定请求 60Hz；`MvDesktopControls` 的频谱动画改为 17ms 定时器。60Hz + 垂直同步时仍由交换链节流，不叠加定时器闸门。
 - **后处理二选一**：Apple 用 MetalFX（时域超分/MetalFX Temporal）；其他平台用 `ScenePostProcess`
   （FXAA/TAA/FSR），不会同时运行。
 - **HUD 是独立的 2D 命令流**：桌面默认窗口和受控呈现层都把它作为 UI 层叠加；iOS 还会对命令流
