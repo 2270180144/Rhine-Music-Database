@@ -152,6 +152,8 @@ bool migrationChecks(const QString &resources) {
     Q_UNUSED(resources)
     return true;
 #endif
+}
+
 // plainText 是可选字段：定时歌词文档缺省 plainText 仍应通过校验（内置网易云歌词即此形状）。
 bool lyricsDocumentChecks() {
     QJsonObject timed{{"version", 1},
