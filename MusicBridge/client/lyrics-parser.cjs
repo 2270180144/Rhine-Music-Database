@@ -109,7 +109,9 @@ function toLyricsDocument(raw, metadata = {}) {
         timing: timed ? 'line' : 'none',
         offsetMs,
         lines: timed ? lines : [],
-        ...(plainText ? { plainText } : {}),
+        // plainText 在 SDK 契约里是可选的，但 Qt 宿主按固定字段读取；
+        // 定时歌词也始终写出（空串），与 lyrics-format.cjs 的文档形状保持一致。
+        plainText,
     };
 
     if (romaji.trim() && timed) {

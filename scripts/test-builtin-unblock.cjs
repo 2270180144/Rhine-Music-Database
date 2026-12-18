@@ -319,3 +319,15 @@ test('netease loginPoll posts to client/login and maps QR status codes', async (
     assert.equal(unknown.status, 'unknown');
     assert.equal(unknown.code, 404);
 });
+
+test('netease timed lyrics keep plainText for Qt host validation', () => {
+    const { toLyricsDocument } = require('../MusicBridge/client/lyrics-parser.cjs');
+    const document = toLyricsDocument(
+        { lrc: { lyric: '[00:00.00]第一句\n[00:01.50]第二句\n[00:03.00]第三句' } },
+        { title: '测试曲目', artist: '测试歌手' },
+    );
+    assert.equal(document.timing, 'line');
+    assert.equal(document.lines.length, 3);
+    assert.equal(Object.prototype.hasOwnProperty.call(document, 'plainText'), true);
+    assert.equal(document.plainText, '');
+});

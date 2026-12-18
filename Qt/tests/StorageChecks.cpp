@@ -152,6 +152,24 @@ bool migrationChecks(const QString &resources) {
     Q_UNUSED(resources)
     return true;
 #endif
+// plainText 是可选字段：定时歌词文档缺省 plainText 仍应通过校验（内置网易云歌词即此形状）。
+bool lyricsDocumentChecks() {
+    QJsonObject timed{{"version", 1},
+                      {"source", "netease"},
+                      {"timing", "line"},
+                      {"offsetMs", 0},
+                      {"lines", QJsonArray{QJsonObject{{"startMs", 0}, {"text", "第一句"}}}}};
+    bool ok = check(LyricsController::validDocument(timed), "timed lyrics without plainText are valid");
+    timed["plainText"] = QString();
+    ok &= check(LyricsController::validDocument(timed), "timed lyrics with empty plainText are valid");
+    timed["plainText"] = 1;
+    ok &= check(!LyricsController::validDocument(timed), "non-string plainText is rejected");
+    timed.remove("plainText");
+    timed["timing"] = QStringLiteral("none");
+    timed["lines"] = QJsonArray{};
+    timed["plainText"] = QStringLiteral("纯文本歌词");
+    ok &= check(LyricsController::validDocument(timed), "plain-text lyrics remain valid");
+    return ok;
 }
 }
 
@@ -241,5 +259,6 @@ int main(int argc, char **argv) {
                 "independent history clear preserves playback");
     ok &= renderCacheChecks(cache);
     ok &= migrationChecks(app.arguments().value(1));
+    ok &= lyricsDocumentChecks();
     return ok ? 0 : 1;
 }

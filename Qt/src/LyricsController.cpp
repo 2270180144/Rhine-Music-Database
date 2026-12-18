@@ -193,11 +193,14 @@ QString LyricsController::trackKey(const QJsonObject &track) {
 }
 
 bool LyricsController::validDocument(const QJsonObject &document) {
+    // plainText 是可选字段（SDK 契约 optionalString）：缺省按空串处理，
+    // 只有出现但类型不对时才判无效。定时歌词的文档可以不带 plainText。
+    const QJsonValue plainText = document.value(QStringLiteral("plainText"));
+    const bool plainTextValid = plainText.isUndefined() || plainText.isString();
     if (document["version"].toInt() != 1 ||
         !QStringList{"line", "word", "none"}.contains(document["timing"].toString()) ||
-        !document["lines"].isArray() || document["lines"].toArray().size() > 5000 ||
-        !document["plainText"].isString() || !document["offsetMs"].isDouble() ||
-        !std::isfinite(document["offsetMs"].toDouble())) {
+        !document["lines"].isArray() || document["lines"].toArray().size() > 5000 || !plainTextValid ||
+        !document["offsetMs"].isDouble() || !std::isfinite(document["offsetMs"].toDouble())) {
         return false;
     }
     for (const auto &value : document["lines"].toArray()) {
